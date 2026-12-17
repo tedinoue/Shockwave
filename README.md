@@ -57,7 +57,10 @@ All local numbers below were measured on a single desk-side **NVIDIA DGX Spark**
 ```text
 shockwave/
 ├── router.py      # OpenAI-compatible HTTP router (:8001) with hybrid chain-length temperature
-│                  # routing, tool-call reasoning preservation, and live backend health/metrics
+│                  # routing, tool-call reasoning preservation, X-Shockwave-* audit headers,
+│                  # per-query trace logging, and live backend health/metrics
+├── action_gate.py # Optional 3-layer pre-action/pre-reply verification gate (exempts coding/work
+│                  # by default and preserves caller temperature/effort on retry to keep KV cache)
 ├── client.py      # Zero-dependency SSE streaming & parallel batch client (prefix-preserving
 │                  # RadixCache batching, fail-closed premature-EOF guard, <think> splitting)
 ├── coding.py      # Prospective multi-turn coding controller (Tier 1 repo/edit/test loop,
@@ -65,12 +68,13 @@ shockwave/
 │                  # re-verification, optional Tier 2 isolated adversarial verification)
 └── mcp_server.py  # FastMCP server + CLI exposing ask, batch, verify, check_code, and code
 tests/
-└── test_coding.py # Unit & regression tests for the coding controller
+├── test_coding.py # Unit & regression tests for the coding controller
+└── test_router.py # Unit & regression tests for routing, action gate, and KV-preserving retries
 ```
 
 ### Key Design Invariants
 
-- **Hybrid chain-length temperature routing (`router.py`):** Routes short single-shot prompts and deterministic classifiers to `temperature = 0.0`, while routing deep reasoning, review, coding, and multi-turn tool loops to `temperature = 1.0`. Preserves full reasoning effort when tools are active and enforces dedicated answer headroom so thinking traces never truncate final output.
+- **Hybrid chain-length temperature routing & transparent audit headers (`router.py`, `action_gate.py`):** Routes short single-shot prompts and deterministic classifiers to `temperature = 0.0`, while routing deep reasoning, review, coding, and multi-turn tool loops to `temperature = 1.0`. Preserves full reasoning effort when tools are active (`task_hint="coding"`), exempts `coding`/`work` from the default Action Gate so iterative tool calls are never silently rewritten, preserves caller effort/temperature on gated retries so KV prefixes stay warm, emits `X-Shockwave-Route`/`Temp`/`Effort`/`Gate` response headers, and records full per-query trace fields on every request.
 - **Prospective framing (`coding.py`):** Instructs the model to (1) inspect sibling files, types, and build configs before writing, (2) anticipate edge cases and invariants before drafting, and (3) decide cleanly rather than stalling on minor ambiguities.
 - **Strict certification & rollback (`coding.py`):** Exploratory diagnostic commands run by the model never clear the dirty flag or certify `passed=True` when a configured acceptance `test_cmd` exists. On regression rollback, newly created post-snapshot files are cleaned up and the acceptance command is re-executed before certifying.
 - **Fail-closed streaming (`client.py`):** Premature SSE EOF before `finish_reason` / `[DONE]` returns `ok=False` instead of silently passing truncated output downstream.

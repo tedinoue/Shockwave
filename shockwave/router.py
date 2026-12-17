@@ -67,7 +67,7 @@ THINK_TEMP_RE = re.compile(r"multiple[- ]choice|\\boxed\s*\{", re.IGNORECASE)
 ANSWER_ROOM_FLOOR = int(os.environ.get("QWEN4_ANSWER_ROOM", "4096"))
 HINT_TEMP_0 = ("watcher",)                               # non-thinking / strict deterministic hints
 HINT_TEMP_WORK = ("coding", "work", "review")            # thinking-on work hints: 1.0 (temp_diag_22 p=0.007812 vs 0.5 loops); 0.0 if thinking off
-HINT_TEMP_1 = ("chat",)                                  # task_hint values that sample at 1.0 (Ted's 1.0-vs-0.0 pick for chat is open: staged at 1.0)
+HINT_TEMP_1 = ("chat",)                                  # task_hint values that sample at 1.0
 
 BEST_OF_N_SYSTEM = (
     "You are a precision consensus verifier synthesizing multiple independent candidate solutions "
@@ -1495,6 +1495,9 @@ def make_handler(router: SparkClusterRouter):
                     with router.lock:
                         router.stats["neural_loop_requests"] += 1
                 elif is_auto_requested(payload):
+                    raw_hint = payload.get("task_hint")
+                    if raw_hint is not None and raw_hint not in ("coding", "work", "chat", "watcher", "review"):
+                        print(f"[qwen4_router] WARNING: unrecognized task_hint={raw_hint!r}", file=sys.stderr, flush=True)
                     with router.lock:
                         router.stats["auto_requests"] += 1
                     payload, target_pool, auto_route = apply_auto_routing(payload, router)
@@ -1634,6 +1637,23 @@ def make_handler(router: SparkClusterRouter):
                     if req_path == "/v1/messages":
                         router.stats["anthropic_requests"] += 1
                 fwd = _normalize_backend_body(payload)
+                eff_route = auto_route or "direct"
+                eff_temp = fwd.get("temperature")
+                eff_ctk = fwd.get("chat_template_kwargs") if isinstance(fwd.get("chat_template_kwargs"), dict) else {}
+                if _thinking_explicitly_off(fwd):
+                    eff_effort = "none"
+                else:
+                    eff_effort = str(eff_ctk.get("reasoning_effort") or fwd.get("reasoning_effort") or "default")
+                req_audit = {
+                    "model": payload.get("model"),
+                    "task_hint": payload.get("task_hint"),
+                    "max_tokens": fwd.get("max_tokens"),
+                    "has_tools": bool(payload.get("tools")),
+                    "route": eff_route,
+                    "temperature": eff_temp,
+                    "effort": eff_effort,
+                    "gate_mode": verify_mode,
+                }
                 fwd_bytes = json.dumps(fwd).encode("utf-8")
                 fwd_headers = {"Content-Type": "application/json", "Connection": "keep-alive"}
                 if req_path == "/v1/messages":
@@ -1681,6 +1701,11 @@ def make_handler(router: SparkClusterRouter):
                         self.send_header("Content-Type", upstream.getheader("Content-Type") or "text/event-stream")
                         self.send_header("Cache-Control", "no-cache")
                         self.send_header("Connection", "close")
+                        self.send_header("X-Shockwave-Route", eff_route)
+                        if eff_temp is not None:
+                            self.send_header("X-Shockwave-Temp", str(eff_temp))
+                        self.send_header("X-Shockwave-Effort", eff_effort)
+                        self.send_header("X-Shockwave-Gate", verify_mode)
                         if gated:
                             self.send_header("X-Shockwave-Verify", verify_mode)
                         self.end_headers()
@@ -1690,16 +1715,21 @@ def make_handler(router: SparkClusterRouter):
                                 upstream, self.wfile, backend.url, payload, fwd, verify_mode, verify_effort, BACKEND_MODEL_NAME, timeout=BACKEND_HTTP_TIMEOUT
                             )
                             _record_gate_stats(gate_st)
-                            router.record_trace({
+                            tr_rec = {
                                 "ts": time.time(),
                                 "mode": "d1_stream_gate",
+                                "status": upstream.status,
                                 "backend": backend.name,
+                                **req_audit,
                                 "gate_status": gate_st,
                                 "gate_ms": gate_meta.get("ms", 0.0),
                                 "prefix_hash": hashlib.blake2b(prefix_key.encode("utf-8", "ignore"), digest_size=8).hexdigest(),
                                 "prefix_preview": prefix_key[:240],
                                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
-                            })
+                            }
+                            if gate_meta.get("reason"):
+                                tr_rec["gate_reason"] = str(gate_meta["reason"])[:500]
+                            router.record_trace(tr_rec)
                         else:
                             while True:
                                 chunk = upstream.read(4096)
@@ -1708,6 +1738,16 @@ def make_handler(router: SparkClusterRouter):
                                 self.wfile.write(chunk)
                                 self.wfile.flush()
                             reusable = not upstream.will_close
+                            router.record_trace({
+                                "ts": time.time(),
+                                "mode": "d1_stream",
+                                "status": upstream.status,
+                                "backend": backend.name,
+                                **req_audit,
+                                "prefix_hash": hashlib.blake2b(prefix_key.encode("utf-8", "ignore"), digest_size=8).hexdigest(),
+                                "prefix_preview": prefix_key[:240],
+                                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                            })
                     else:
                         body = upstream.read()
                         reusable = not upstream.will_close
@@ -1729,31 +1769,38 @@ def make_handler(router: SparkClusterRouter):
                     self.send_response(upstream.status)
                     self.send_header("Content-Type", upstream.getheader("Content-Type") or "application/json")
                     self.send_header("Content-Length", str(len(body)))
+                    self.send_header("X-Shockwave-Route", eff_route)
+                    if eff_temp is not None:
+                        self.send_header("X-Shockwave-Temp", str(eff_temp))
+                    self.send_header("X-Shockwave-Effort", eff_effort)
+                    self.send_header("X-Shockwave-Gate", gate_st or verify_mode)
                     if gate_st:
-                        self.send_header("X-Shockwave-Gate", gate_st)
                         self.send_header("X-Shockwave-Gate-Ms", str(gate_meta.get("ms", 0.0)))
                     self.end_headers()
                     self.wfile.write(body)
-                    if ok:
-                        try:
-                            j = json.loads(body.decode("utf-8", "replace"))
-                            u = j.get("usage") or {}
-                            tr_rec = {
-                                "ts": time.time(),
-                                "mode": "d1",
-                                "backend": backend.name,
-                                "prefix_hash": hashlib.blake2b(prefix_key.encode("utf-8", "ignore"), digest_size=8).hexdigest(),
-                                "prefix_preview": prefix_key[:240],
-                                "prompt_tokens": u.get("prompt_tokens", 0),
-                                "completion_tokens": u.get("completion_tokens", 0),
-                                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
-                            }
-                            if gate_st:
-                                tr_rec["gate_status"] = gate_st
-                                tr_rec["gate_ms"] = gate_meta.get("ms", 0.0)
-                            router.record_trace(tr_rec)
-                        except Exception:
-                            pass
+                    try:
+                        j = json.loads(body.decode("utf-8", "replace")) if ok else {}
+                        u = (j.get("usage") or {}) if isinstance(j, dict) else {}
+                        tr_rec = {
+                            "ts": time.time(),
+                            "mode": "d1",
+                            "status": upstream.status,
+                            "backend": backend.name,
+                            **req_audit,
+                            "prefix_hash": hashlib.blake2b(prefix_key.encode("utf-8", "ignore"), digest_size=8).hexdigest(),
+                            "prefix_preview": prefix_key[:240],
+                            "prompt_tokens": u.get("prompt_tokens", 0),
+                            "completion_tokens": u.get("completion_tokens", 0),
+                            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                        }
+                        if gate_st:
+                            tr_rec["gate_status"] = gate_st
+                            tr_rec["gate_ms"] = gate_meta.get("ms", 0.0)
+                            if gate_meta.get("reason"):
+                                tr_rec["gate_reason"] = str(gate_meta["reason"])[:500]
+                        router.record_trace(tr_rec)
+                    except Exception:
+                        pass
             finally:
                 router.release_backend(backend, ok, (time.perf_counter() - t0) * 1000.0)
 
