@@ -57,16 +57,28 @@ All local numbers below were measured on a single desk-side **NVIDIA DGX Spark**
 > - Qwen4 (`MXFP8`, `1M` ctx, `kv fp16`) and Mistral-5 (`MXFP4`, `256K` ctx, `kv fp8`) reflect practical single-Spark serving setups, not weight-matched lab ablations.
 > - Single-seed runs at `temperature = 1.0` exhibit item-level variance (e.g., `gpqa_full_110` flipped between runs; HE+ `155` vs `151` is McNemar `p = 0.289`).
 
-### 3. Exercism Polyglot (225 Multi-Language Problems — Qwen4-35B-A3B MXFP8)
+### 3. Exercism Polyglot (225 Multi-Language Problems: C++, Go, Java, JS, Python, Rust)
 
-| Configuration | Pass Rate | Problems Solved | Key Difference |
-|---|---:|---:|---|
-| Blind single-shot baseline | 18.5% | 29 / 157 | Single write without sibling files or compiler feedback (Aider 1st-pass: 21.8%, 49/225) |
-| Standard two-pass harness (Aider) | 68.0% | 153 / 225 | Two edit-and-test attempts with single-file focus |
-| Repo tools + 4 test rounds (bare control) | 89.8% | 202 / 225 | Read-only repo tools, structured edits, full compiler/test logs, neutral prompt |
-| **Full Shockwave coding system** | **93.3%** | **210 / 225** | Same repo tools & 4 test rounds + Shockwave routing & prospective framing |
+> **Note on harness scope:** Polyglot 225 did **not** even use Shockwave's advanced `v16` team features (Phase 0 spec gate, Stage 0.5 spikes, cached Critic/Mentor watchers, or Cold Independent Sign-Off). Because Exercism already supplies a live hidden Docker test suite, both models ran on Shockwave's lean Tier-1 prospective tool loop (read-only repo exploration, structured `write_file`, full compiler/test output, `4` test runs max) — with Mistral-5 using our `v16.5` `shockwave_models.toml` budgets (`8K` Turn 1 `low`, `16K` Turn 2+ `high`).
 
-**Per-language breakdown:** Python `34/34` (`100%`), C++ `26/26` (`100%`), JavaScript `48/49` (`98.0%`), Go `36/39` (`92.3%`), Java `42/47` (`89.4%`), Rust `24/30` (`80.0%`).
+| Configuration | Pass@2 | Final (Pass@4) | Problems Solved | Key Difference |
+|---|---:|---:|---:|---|
+| Blind single-shot baseline (Qwen4) | — | 18.5% | 29 / 157 | Single write without sibling files or compiler feedback (Aider 1st-pass: 21.8%, 49/225) |
+| Standard two-pass harness (Aider, Qwen4) | 68.0% | 68.0% | 153 / 225 | Two edit-and-test attempts with single-file focus |
+| Repo tools + 4 test rounds (bare control, Qwen4) | — | 89.8% | 202 / 225 | Read-only repo tools, structured edits, full compiler/test logs, neutral prompt |
+| Shockwave Tier-1 loop (Qwen4 MXFP8, Dec 14) | 57.3% | 93.3% | 210 / 225 | Prospective framing + repo tools (`3.05M` tokens) |
+| **Shockwave Tier-1 + `v16.5` budgets (Mistral-5 MXFP4)** | **75.1%** | **96.0%** | **216 / 225** | Same Tier-1 loop + `v16.5` budgets (`1.27M` tokens, `-58.5%`; `2h 23m` at `c=8`, `0` errors) |
+
+**Per-language breakdown (Mistral-5 `v16.5` vs. Qwen4 Dec 14):**
+- **C++:** `26/26` (`100.0%`) vs. `26/26` (`100.0%`)
+- **JavaScript:** `48/49` (`98.0%`) vs. `48/49` (`98.0%`)
+- **Python:** `33/34` (`97.1%`) vs. `34/34` (`100.0%`)
+- **Rust:** **`29/30` (`96.7%`)** vs. `24/30` (`80.0%`) (**`+16.7 pp`**)
+- **Java:** **`44/47` (`93.6%`)** vs. `42/47` (`89.4%`)
+- **Go:** `36/39` (`92.3%`) vs. `36/39` (`92.3%`)
+- **Paired Union:** **`223 / 225` (`99.1%`)** (`both_pass=203`, `mistral_only=13`, `qwen_only=7`, `both_fail=2`, exact McNemar `p = 0.263`).
+
+![Mistral-5 Nano MXFP4 Complete Scorecard](docs/mistral5_nano_shockwave_scorecard.png)
 
 ---
 
