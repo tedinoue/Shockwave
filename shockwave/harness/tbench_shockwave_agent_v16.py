@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tbench_shockwave_agent_v16.py — 4-Stage Human-Team Coding Agent (Shockwave v16.5).
+"""tbench_shockwave_agent_v16.py — 4-Stage Human-Team Coding Agent (Shockwave v16.6).
 
 CONTENT-JUDGMENT-REVIEWED: only checks protocol verdict sentinels (`AGREED`, `SPIKES_*`, `SIGN_OFF_PASS`,
 `PASS`), role-slip plumbing, and 2 MB degenerate-log transport caps; never parses/scores LLM prose.
@@ -52,6 +52,7 @@ from epoch_compactor import (
     RELAY_NOTEBOOK_PROMPT as _RELAY_NOTEBOOK_PROMPT,
     RelayCompactionConfig as _RelayCompactionConfig,
     apply_relay_compaction as _apply_relay_compaction,
+    estimate_tokens as _estimate_tokens,
     should_relay as _should_relay,
 )
 
@@ -276,6 +277,7 @@ async def run_v16_pipeline(
     fast_fail_infeasible: bool = False,
     relay_trigger_tokens: int = 200_000,
     model_profile: _ms.ModelProfile | None = None,
+    max_context_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Core testable 4-stage pipeline with automatic 3-tier scaling + dynamic upward escalation."""
     logs_dir.mkdir(parents=True, exist_ok=True)
@@ -301,12 +303,22 @@ async def run_v16_pipeline(
     trace: list[dict[str, Any]] = []
 
     active_profile = model_profile if model_profile is not None else _ms.resolve_model_profile("")
+    live_max_ctx = (
+        int(max_context_tokens)
+        if (max_context_tokens is not None and int(max_context_tokens) > 0)
+        else _ms.detect_max_context(base_url)
+    )
+    eff_relay_trigger = int(relay_trigger_tokens)
+    if live_max_ctx and live_max_ctx > 0:
+        eff_relay_trigger = min(eff_relay_trigger, max(32_768, int(live_max_ctx * 0.75)))
 
     def _flush_trace(extra: dict[str, Any] | None = None) -> None:
         payload: dict[str, Any] = {
-            "version": "0.16.5-profiles",
+            "version": "0.16.6-hardened",
             "model": model,
             "model_settings": active_profile.to_record(),
+            "max_context_tokens": live_max_ctx,
+            "effective_relay_trigger": eff_relay_trigger,
             "base_url": base_url,
             "initial_tier": initial_tier,
             "active_tier": active_tier,
@@ -411,16 +423,27 @@ async def run_v16_pipeline(
             _d_stage = "multiple_choice" if _tt.is_bounded_mcq_prompt(instruction) else "other"
             _d_raw_kw = active_profile.request_kwargs("direct", _d_stage)
             _d_kw = {k: v for k, v in _d_raw_kw.items() if k in _d_sig}
-            d_res = await asyncio.to_thread(
-                chat_fn,
-                base_url,
-                model,
-                d_msgs,
-                [],
-                "none",
-                65536,
-                **_d_kw,
-            )
+            d_res = None
+            d_err: Exception | None = None
+            for attempt in range(3):
+                try:
+                    d_res = await asyncio.to_thread(
+                        chat_fn,
+                        base_url,
+                        model,
+                        d_msgs,
+                        [],
+                        "none",
+                        65536,
+                        **_d_kw,
+                    )
+                    break
+                except Exception as exc:
+                    d_err = exc
+                    if attempt < 2:
+                        await asyncio.sleep(2.0 * (attempt + 1))
+            if d_res is None:
+                raise RuntimeError(f"TIER_0_DIRECT LLM call failed after 3 attempts: {d_err}")
             d_usage = d_res.get("usage") or {}
             total_in += int(d_usage.get("prompt_tokens") or 0)
             total_out += int(d_usage.get("completion_tokens") or 0)
@@ -624,7 +647,7 @@ async def run_v16_pipeline(
 
     relay_epoch = 0
     last_prompt_tokens = 0
-    relay_cfg = _RelayCompactionConfig(trigger_tokens=relay_trigger_tokens, keep_recent_exchanges=3)
+    relay_cfg = _RelayCompactionConfig(trigger_tokens=eff_relay_trigger, keep_recent_exchanges=3)
     high_think_streak = 0
     throttle_turns_left = 0
     length_recoveries = 0
@@ -692,7 +715,7 @@ async def run_v16_pipeline(
                 temperature=1.0,
                 max_tokens=16384,
                 chat_fn=chat_fn,
-                reasoning_effort=_tt.tier_plan_for(active_tier).effort or "high",
+                reasoning_effort=_tt.tier_plan_for(active_tier, model_profile=active_profile).effort or "high",
             )
             ev = {
                 "turn": cur_turn,
@@ -826,7 +849,7 @@ async def run_v16_pipeline(
                         temperature=1.0,
                         max_tokens=16384,
                         chat_fn=chat_fn,
-                        reasoning_effort=_tt.tier_plan_for(active_tier).effort or "high",
+                        reasoning_effort=_tt.tier_plan_for(active_tier, model_profile=active_profile).effort or "high",
                     )
                     pr_ev = {
                         "turn": turn,
@@ -860,7 +883,7 @@ async def run_v16_pipeline(
             ]
             nb_text = ""
             try:
-                _nb_eff = _tt.tier_plan_for(active_tier).effort or "high"
+                _nb_eff = _tt.tier_plan_for(active_tier, model_profile=active_profile).effort or "high"
                 _nb_kw = {"reasoning_effort": _nb_eff} if "reasoning_effort" in inspect.signature(chat_fn).parameters else {}
                 nb_res = await asyncio.to_thread(chat_fn, base_url, model, nb_msgs, V16_TOOLS, "auto", 8192, **_nb_kw)
                 nb_text = (nb_res.get("content") or "").strip()
@@ -938,6 +961,11 @@ async def run_v16_pipeline(
         turn_max_tokens = 12288 if throttle_turns_left > 0 else 32768
         if throttle_turns_left > 0:
             throttle_turns_left -= 1
+        if live_max_ctx and live_max_ctx > 0:
+            est_prompt = last_prompt_tokens if last_prompt_tokens > 0 else _estimate_tokens(messages)
+            room = live_max_ctx - est_prompt - 1024
+            if room > 0 and turn_max_tokens > room:
+                turn_max_tokens = max(2048, room)
 
         res = None
         last_err: Exception | None = None
@@ -971,8 +999,9 @@ async def run_v16_pipeline(
             raise RuntimeError(f"LLM call failed after 3 attempts on turn {turn}: {last_err}")
 
         usage = res.get("usage") or {}
-        last_prompt_tokens = int(usage.get("prompt_tokens") or 0)
-        total_in += last_prompt_tokens
+        _pt_reported = int(usage.get("prompt_tokens") or 0)
+        last_prompt_tokens = _pt_reported if _pt_reported > 0 else _estimate_tokens(messages)
+        total_in += _pt_reported
         total_out += int(usage.get("completion_tokens") or 0)
         total_cache += int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
 
@@ -1020,7 +1049,7 @@ async def run_v16_pipeline(
                 messages.append({"role": "user", "content": p_rep + "\n\nReview this partner report before concluding."})
                 continue
 
-            if signoff_attempts < max_signoff_rounds and not is_last and turn >= 2:
+            if signoff_attempts < max_signoff_rounds and not is_last and (turn >= 2 or len(trace) > 0 or bool(final_content)):
                 signoff_attempts += 1
                 await _save_ckpt(environment, logs_dir, f"signoff{signoff_attempts}", turn, model, instruction, messages)
                 if active_tier == "TIER_1_FAST" and phase0_res is None and not resumed_test_spec:

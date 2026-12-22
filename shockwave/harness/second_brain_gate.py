@@ -21,7 +21,7 @@ import deterministic_baseline_a2 as cand_a2
 
 
 ABANDON_RE = re.compile(
-    r"\b(must conclude|practical limit|unable to produce|exhausted|cannot solve|giving up|stop here)\b",
+    r"\b(must conclude|practical limit|unable to produce|exhausted all (?:options|approaches|attempts)|cannot solve|giving up|stop here)\b",
     re.I,
 )
 SELF_CHECKER_RE = re.compile(r"\b(verify_\w+|check_\w+|test_\w+)\.py\b", re.I)
@@ -58,7 +58,7 @@ def _classify_trigger(note: str, recent_turns: list[dict[str, Any]]) -> str | No
     n_fail = sum(1 for ex in exits if re.search(r"[1-9]\d*", ex))
     last_cmd = str(recent_turns[-1].get("cmd", "")) if recent_turns else ""
     last_tail = str(recent_turns[-1].get("tail", "")) if recent_turns else ""
-    if n_fail >= 2 or (n_fail >= 1 and ("exit=124" in last_tail or "124" == exits[-1] or SELF_CHECKER_RE.search(last_cmd))):
+    if n_fail >= 2 or (n_fail >= 1 and ("exit_code=124" in last_tail or "exit=124" in last_tail or "124" == exits[-1] or SELF_CHECKER_RE.search(last_cmd))):
         return "T2"
     return None
 

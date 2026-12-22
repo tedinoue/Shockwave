@@ -242,7 +242,7 @@ class TestV16EndToEndPipeline(unittest.TestCase):
                 self.assertTrue(out["signoff_history"][1]["passed"])
                 # Verify trace & durable files written
                 tr = json.loads((logs_dir / "shockwave_trace.json").read_text())
-                self.assertEqual(tr["version"], "0.16.5-profiles")
+                self.assertEqual(tr["version"], "0.16.6-hardened")
                 self.assertTrue((logs_dir / "phase0" / "SETTLED_FACTS.md").exists())
                 self.assertTrue((logs_dir / "partner_signoff_1.json").exists())
                 self.assertTrue((logs_dir / "partner_signoff_2.json").exists())

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automatic 3-Tier Task Triage & Dynamic Scaling Plan (Shockwave v16.5).
+"""Automatic 3-Tier Task Triage & Dynamic Scaling Plan (Shockwave v16.6).
 
 CONTENT-JUDGMENT-REVIEWED: parses only the structured triage protocol fields (`TIER:`, `NEEDS_SPIKES:`,
 `NEEDS_PROVENANCE_AUDIT:`, `REASON:`); never scores LLM prose or code quality with regex.
@@ -282,7 +282,7 @@ async def collect_workspace_profile(environment: Any) -> WorkspaceProfile:
         "roots = [r for r in ('/app', '/task', '/workspace') if os.path.isdir(r)]\n"
         "if not roots:\n"
         "    roots = [os.getcwd()]\n"
-        "files, total_bytes, markers = [], 0, set()\n"
+        "files, total_files, total_bytes, markers = [], 0, 0, set()\n"
         "for root in roots:\n"
         "    for dp, dns, fns in os.walk(root):\n"
         "        dns[:] = sorted(d for d in dns if d not in SKIP)\n"
@@ -292,6 +292,7 @@ async def collect_workspace_profile(environment: Any) -> WorkspaceProfile:
         "                sz = os.path.getsize(fp)\n"
         "            except OSError:\n"
         "                sz = 0\n"
+        "            total_files += 1\n"
         "            total_bytes += sz\n"
         "            if len(files) < 35:\n"
         "                files.append(f'{fp} ({sz}B)')\n"
@@ -306,7 +307,7 @@ async def collect_workspace_profile(environment: Any) -> WorkspaceProfile:
         "    procs = sorted({ln.strip() for ln in out.splitlines() if ln.strip() and ln.strip() not in ignore})[:20]\n"
         "except Exception:\n"
         "    pass\n"
-        "print(json.dumps({'roots': roots, 'file_count': len(files), 'total_bytes': total_bytes, "
+        "print(json.dumps({'roots': roots, 'file_count': total_files, 'total_bytes': total_bytes, "
         "'file_sample': files, 'infra_markers': sorted(markers)[:20], 'running_procs': procs}))\n"
         "PY"
     )
@@ -404,10 +405,10 @@ def parse_triage_response(text: str) -> tuple[str, bool, bool, str, bool]:
         if m_tier:
             tier_found = _normalize_tier_token(m_tier.group(1))
         else:
-            for t in VALID_TIERS:
-                if t in raw.upper():
-                    tier_found = t
-                    break
+            upper_raw = raw.upper()
+            hits = [(upper_raw.rfind(t), t) for t in VALID_TIERS if t in upper_raw]
+            if hits:
+                tier_found = max(hits, key=lambda x: x[0])[1]
 
         m_sp = re.search(r"NEEDS_SPIKES\s*:\s*`?(true|false)`?", raw, re.IGNORECASE)
         if m_sp:

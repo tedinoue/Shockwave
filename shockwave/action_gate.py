@@ -701,7 +701,7 @@ def stream_with_gate1(
                 _flush(pre_role_buf)
                 tc_started = True
             for part in delta["tool_calls"]:
-                idx = int(part.get("index", 0))
+                idx = int(part.get("index") or 0)
                 entry = acc_tc.setdefault(idx, {"id": part.get("id") or f"call_{idx}", "type": "function", "function": {"name": "", "arguments": ""}})
                 if part.get("id"):
                     entry["id"] = part["id"]

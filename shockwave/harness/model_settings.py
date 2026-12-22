@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-model Shockwave settings loader, validator, and engine model detector (Shockwave v16.5).
+"""Per-model Shockwave settings loader, validator, and engine model detector (Shockwave v16.6).
 
 Reads and validates `shockwave_models.toml` beside Shockwave:
   - Enforces required `[[notes]]` (added, trap, do, source) globally and per model section.
@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import fnmatch
 import json
+import os
 import tomllib
 import urllib.parse
 import urllib.request
@@ -26,6 +27,20 @@ DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parent / "shockwave_models.toml
 ROW_KEYS = {"thinking", "effort", "think", "turns"}
 NOTE_KEYS = ("added", "trap", "do", "source")
 EFFORT_RANK = ("minimal", "low", "medium", "high", "xhigh", "max")
+REQUIRED_DIRECT_STAGES = ("multiple_choice", "other")
+REQUIRED_CODING_STAGES = (
+    "sorting",
+    "planning",
+    "first_turn",
+    "small_task",
+    "medium_task",
+    "large_task",
+    "watchers",
+    "signoff_small",
+    "signoff_medium",
+    "signoff_large",
+)
+_SETTINGS_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
 
 
 class ModelSettingsError(ValueError):
@@ -75,11 +90,31 @@ def validate_settings_dict(cfg: dict[str, Any]) -> list[str]:
             if efforts is not None and "effort" in row and row["effort"] not in efforts:
                 bad.append(f"{where} {name}: '{row['effort']}' is not one of {efforts}.")
 
+    def _check_limits(where: str, section: dict[str, Any]) -> None:
+        lims = section.get("limits")
+        if lims is None:
+            return
+        if not isinstance(lims, dict):
+            bad.append(f"{where} limits: must be a table.")
+            return
+        for k, v in lims.items():
+            if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
+                bad.append(f"{where} limits.{k}: must be a positive integer (got {v!r}).")
+
     _check_notes("every model", cfg)
     if "untested" not in cfg or not isinstance(cfg["untested"], dict):
         bad.append("missing [untested] section.")
     else:
         _check_rows("[untested]", cfg["untested"])
+        _check_limits("[untested]", cfg["untested"])
+        u_dir = cfg["untested"].get("direct") if isinstance(cfg["untested"].get("direct"), dict) else {}
+        u_cod = cfg["untested"].get("coding") if isinstance(cfg["untested"].get("coding"), dict) else {}
+        for req_k in REQUIRED_DIRECT_STAGES:
+            if req_k not in u_dir:
+                bad.append(f"[untested] direct: missing required stage '{req_k}'.")
+        for req_k in REQUIRED_CODING_STAGES:
+            if req_k not in u_cod:
+                bad.append(f"[untested] coding: missing required stage '{req_k}'.")
 
     models = cfg.get("models", {})
     if not isinstance(models, dict):
@@ -99,17 +134,24 @@ def validate_settings_dict(cfg: dict[str, Any]) -> list[str]:
                 model.get("efforts", []) if isinstance(model.get("efforts"), list) else [],
                 bool(model.get("can_turn_thinking_off", False)),
             )
+            _check_limits(name, model)
     return bad
 
 
 def load_settings_file(path: Path | None = None) -> dict[str, Any]:
-    """Load and strictly validate shockwave_models.toml."""
-    p = Path(path) if path is not None else DEFAULT_SETTINGS_PATH
+    """Load and strictly validate shockwave_models.toml (mtime-cached to avoid repeated disk I/O)."""
+    p = (Path(path) if path is not None else DEFAULT_SETTINGS_PATH).resolve()
+    st = p.stat()
+    cache_key = (str(p), st.st_mtime_ns, st.st_size)
+    cached = _SETTINGS_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
     with p.open("rb") as f:
         cfg = tomllib.load(f)
     problems = validate_settings_dict(cfg)
     if problems:
         raise ModelSettingsError("Invalid shockwave_models.toml:\n" + "\n".join(problems))
+    _SETTINGS_CACHE[cache_key] = copy.deepcopy(cfg)
     return cfg
 
 
@@ -152,6 +194,10 @@ class ModelProfile:
 
     def get_stage(self, group: str, name: str) -> StageSetting:
         table = self.direct if group == "direct" else self.coding
+        if name not in table:
+            raise ModelSettingsError(
+                f"Profile '{self.profile_name}' is missing required stage '{group}.{name}'."
+            )
         return table[name]
 
     def request_kwargs(
@@ -353,6 +399,7 @@ def detect_loaded_model(
             if isinstance(data.get("reasoning"), dict):
                 effs = data["reasoning"].get("supported_efforts")
             return str(data["loaded_model"]), list(effs) if isinstance(effs, list) else None
+        router_alias = (os.environ.get("QWEN4_MODEL_ALIAS") or "qwen4-35b-a3b").strip()
         for entry in (data.get("data") or []):
             if not isinstance(entry, dict):
                 continue
@@ -360,13 +407,56 @@ def detect_loaded_model(
             owned = str(entry.get("owned_by") or "").lower()
             if not mid:
                 continue
-            if owned == "basalt" or (not mid.startswith("qwen4-35b-a3b-") and mid != "qwen4-35b-a3b"):
+            is_router_alias = (
+                mid == router_alias
+                or mid.startswith(f"{router_alias}-")
+                or mid == "qwen4-35b-a3b"
+                or mid.startswith("qwen4-35b-a3b-")
+            )
+            if owned == "basalt" or not is_router_alias:
                 effs = None
                 if isinstance(entry.get("reasoning"), dict):
                     effs = entry["reasoning"].get("supported_efforts")
                 return mid, list(effs) if isinstance(effs, list) else None
 
     return "", None
+
+
+def detect_max_context(
+    base_url: str,
+    *,
+    engine_url: str | None = None,
+    timeout: float = 3.0,
+) -> int | None:
+    """Detect the active backend's live max_context (tokens) from /v1/models or :8091/health."""
+    candidates: list[str] = []
+    if engine_url:
+        candidates.append(engine_url.rstrip("/"))
+    parsed = urllib.parse.urlparse(base_url)
+    host = parsed.hostname or "127.0.0.1"
+    scheme = parsed.scheme or "http"
+    if base_url.rstrip("/") not in candidates:
+        candidates.insert(0, base_url.rstrip("/"))
+    eng_fallback = f"{scheme}://{host}:8091"
+    if eng_fallback not in candidates:
+        candidates.append(eng_fallback)
+
+    for url in candidates:
+        data = _http_get_json(f"{url}/v1/models", timeout=timeout)
+        if isinstance(data, dict):
+            for entry in (data.get("data") or []):
+                if not isinstance(entry, dict):
+                    continue
+                for k in ("context_length", "max_model_len", "max_context"):
+                    v = entry.get(k)
+                    if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                        return v
+        health = _http_get_json(f"{url}/health", timeout=timeout)
+        if isinstance(health, dict):
+            v = health.get("max_context")
+            if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                return v
+    return None
 
 
 def load_active_profile(
@@ -381,12 +471,21 @@ def load_active_profile(
 
 
 if __name__ == "__main__":
+    import argparse
     import sys
 
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_SETTINGS_PATH
+    ap = argparse.ArgumentParser(description="Validate shockwave_models.toml or dry-run resolve a model name.")
+    ap.add_argument("path", nargs="?", default=None, help="Optional path to shockwave_models.toml")
+    ap.add_argument("--resolve", default="", help="Dry-run resolve a model alias and print its merged profile JSON")
+    args = ap.parse_args()
+    target = Path(args.path) if args.path else DEFAULT_SETTINGS_PATH
     try:
         cfg = load_settings_file(target)
-        print(f"OK ({len(cfg.get('models', {}))} models validated in {target.name})")
+        if args.resolve:
+            prof = resolve_model_profile(args.resolve, config_path=target)
+            print(json.dumps(prof.to_record(), indent=2))
+        else:
+            print(f"OK ({len(cfg.get('models', {}))} models validated in {target.name})")
     except ModelSettingsError as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)

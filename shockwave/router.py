@@ -1590,7 +1590,7 @@ def make_handler(router: SparkClusterRouter):
                             p2_body["stream_options"] = payload["stream_options"]
                         p2_bytes = json.dumps(p2_body).encode("utf-8")
                         b_host = backend.parsed.hostname or "127.0.0.1"
-                        b_port = backend.parsed.port or 80
+                        b_port = backend.parsed.port or (443 if backend.parsed.scheme == "https" else 80)
                         try:
                             conn, upstream = _http_request(
                                 "POST",
@@ -1705,7 +1705,7 @@ def make_handler(router: SparkClusterRouter):
                             router.stats["gate_audit_errors"] += 1
 
                 b_host = backend.parsed.hostname or "127.0.0.1"
-                b_port = backend.parsed.port or 80
+                b_port = backend.parsed.port or (443 if backend.parsed.scheme == "https" else 80)
                 try:
                     conn, upstream = _http_request(
                         "POST",

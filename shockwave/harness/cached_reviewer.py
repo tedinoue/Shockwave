@@ -128,11 +128,12 @@ def run_cached_reviewer(
     fork_msgs = list(messages) + [{"role": "user", "content": tail}]
     t0 = time.monotonic()
     if chat_fn is not None:
-        _r_kw = (
-            {"reasoning_effort": reasoning_effort}
-            if (reasoning_effort and "reasoning_effort" in inspect.signature(chat_fn).parameters)
-            else {}
-        )
+        _c_sig = inspect.signature(chat_fn).parameters
+        _r_kw: dict[str, Any] = {}
+        if reasoning_effort and "reasoning_effort" in _c_sig:
+            _r_kw["reasoning_effort"] = reasoning_effort
+        if "temperature" in _c_sig:
+            _r_kw["temperature"] = temperature
         res = chat_fn(
             base_url,
             model,

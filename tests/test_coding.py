@@ -40,8 +40,11 @@ class TestChunk4SparkCoding(unittest.TestCase):
             # Refused outside allowed_paths
             with self.assertRaises(ValueError):
                 sc_coding._resolve_repo_path(root, "other.py", write=True, allowed_paths=["src/"])
-            # Refused protected paths
-            for bad in (".git/config", ".env", ".env.local", "../escape.py", "/etc/passwd"):
+            # Allowed .github/ workflow path (must not be blocked by .git/ fence)
+            gh = sc_coding._resolve_repo_path(root, ".github/workflows/ci.yml", write=True)
+            self.assertEqual(gh.name, "ci.yml")
+            # Refused protected paths (including .env/ directory segments)
+            for bad in (".git", ".git/config", ".env", ".env.local", ".env/local.toml", "../escape.py", "/etc/passwd"):
                 with self.assertRaises(ValueError, msg=bad):
                     sc_coding._resolve_repo_path(root, bad, write=True)
 

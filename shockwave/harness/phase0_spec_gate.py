@@ -508,6 +508,14 @@ async def _run_spec_author_round(
                 stats.tool_calls.append({"turn": turn, "cmd": f"<bad_json:{fn_name}>", "exit_code": 2, "out_chars": len(err_msg)})
                 continue
             if fn_name == "bash":
+                if is_last:
+                    err_msg = (
+                        "ERROR: Tools are disabled on the final Phase 0 turn. "
+                        "Do not call bash; output your complete Markdown specification directly now."
+                    )
+                    messages.append({"role": "tool", "tool_call_id": tc["id"], "content": err_msg})
+                    stats.tool_calls.append({"turn": turn, "cmd": "<blocked_final_turn_bash>", "exit_code": 2, "out_chars": len(err_msg)})
+                    continue
                 cmd = str(args.get("command") or "")
                 t_sec = min(120, max(5, int(args.get("timeout_sec") or 60)))
                 try:

@@ -144,6 +144,90 @@ class TestModelSettingsValidator(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_v16_6_dual_review_hardening_and_context_scaling(self) -> None:
+        # 1. Missing required stage in [untested] and bad limits refused by validator
+        cfg = ms.load_settings_file()
+        bad_stage = copy.deepcopy(cfg)
+        del bad_stage["untested"]["coding"]["sorting"]
+        errs = ms.validate_settings_dict(bad_stage)
+        self.assertTrue(any("missing required stage 'sorting'" in e for e in errs), errs)
+
+        bad_lim = copy.deepcopy(cfg)
+        bad_lim["untested"]["limits"]["fresh_start_at"] = "50K"
+        errs = ms.validate_settings_dict(bad_lim)
+        self.assertTrue(any("limits.fresh_start_at" in e for e in errs), errs)
+
+        # 2. get_stage raises ModelSettingsError instead of raw KeyError
+        prof = ms.resolve_model_profile("Qwen4-35B-A3B")
+        with self.assertRaises(ms.ModelSettingsError):
+            prof.get_stage("coding", "nonexistent_stage")
+
+        # 3. second_brain_gate exit_code=124 match + non-abandonment "exhausted" guard
+        import second_brain_gate as sbg
+        self.assertIsNone(sbg._classify_trigger("I exhausted the cache and found the key.", []))
+        self.assertEqual(sbg._classify_trigger("I exhausted all approaches.", []), "T3")
+        self.assertEqual(
+            sbg._classify_trigger("retried", [{"cmd": "python3 run.py", "exit": "1", "tail": "exit_code=124 timeout"}]),
+            "T2",
+        )
+
+        # 4. task_triage substring fallback picks last tier mention
+        import task_triage as tt
+        tier, _, _, _, _ = tt.parse_triage_response("This is definitely not TIER_1_FAST, clearly TIER_3_DEEP.")
+        self.assertEqual(tier, "TIER_3_DEEP")
+
+        # 5. v16 pipeline scales relay trigger to 75% of live max_context_tokens and clamps max_tokens
+        import types
+        import tbench_shockwave_agent_v16 as v16
+
+        class DummyEnv:
+            async def exec(self, command: str, cwd=None, timeout_sec: int = 120):
+                return types.SimpleNamespace(return_code=0, stdout="", stderr="")
+
+        seen_max_tokens: list[int] = []
+
+        async def _run_ctx():
+            def chat_fn(base_url, model, messages, tools, tool_choice="auto", max_tokens=32768, timeout=600.0, **kw):
+                seen_max_tokens.append(int(max_tokens))
+                if any(t.get("function", {}).get("name") == "submit_verdict" for t in tools):
+                    return {
+                        "content": "",
+                        "finish_reason": "tool_calls",
+                        "tool_calls": [{"id": "v1", "type": "function", "function": {"name": "submit_verdict", "arguments": '{"verdict":"PASS","evidence":"ok"}'}}],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 10},
+                    }
+                if len(seen_max_tokens) == 1:
+                    return {
+                        "content": "",
+                        "finish_reason": "tool_calls",
+                        "tool_calls": [{"id": "b1", "type": "function", "function": {"name": "bash", "arguments": '{"command":"echo hi"}'}}],
+                        "usage": {"prompt_tokens": 120000, "completion_tokens": 20},
+                    }
+                return {"content": "Done.", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 120000, "completion_tokens": 10}}
+
+            with tempfile.TemporaryDirectory() as td:
+                triage = tt.TriageResult(tier="TIER_1_FAST", needs_spikes=False, needs_provenance_audit=False, reason="test")
+                await v16.run_v16_pipeline(
+                    instruction="Solve.",
+                    environment=DummyEnv(),
+                    base_url="http://127.0.0.1:9",
+                    model="m",
+                    chat_fn=chat_fn,
+                    logs_dir=Path(td),
+                    max_turns=6,
+                    auto_scale=True,
+                    triage_override=triage,
+                    model_profile=prof,
+                    max_context_tokens=131072,
+                )
+                tr = json.loads((Path(td) / "shockwave_trace.json").read_text())
+                self.assertEqual(tr["max_context_tokens"], 131072)
+                self.assertEqual(tr["effective_relay_trigger"], int(131072 * 0.75))
+                # Second worker call had prompt=120000 in 131072 ctx -> room=10048 -> clamped below 32768!
+                self.assertTrue(any(mt <= 11000 for mt in seen_max_tokens[1:]), seen_max_tokens)
+
+        asyncio.run(_run_ctx())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

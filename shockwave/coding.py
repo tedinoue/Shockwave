@@ -121,7 +121,8 @@ HOUSEHOLD_TOOLS_SCHEMA: list[dict[str, Any]] = [
     },
 ]
 
-_PROTECTED_PREFIXES = (".git/", ".git")
+_PROTECTED_PREFIXES = (".git/",)
+_PROTECTED_EXACT = (".git",)
 _PROTECTED_BASENAMES = (".env",)
 
 
@@ -231,7 +232,7 @@ def check_candidate_portability(
     )
     td = Path(tempfile.mkdtemp(prefix="sw_port_"))
     try:
-        os.chmod(td, 0o777)
+        os.chmod(td, 0o700)
         sol_p = td / "sol.py"
         wrap_p = td / "wrap.py"
         sol_p.write_text(code, encoding="utf-8")
@@ -329,9 +330,16 @@ def _resolve_repo_path(
     norm_rel = os.path.relpath(cand_real, root_real).replace(os.sep, "/")
     if write:
         base = os.path.basename(norm_rel)
-        if norm_rel in _PROTECTED_PREFIXES or any(norm_rel.startswith(p) for p in _PROTECTED_PREFIXES):
+        parts = Path(norm_rel).parts
+        if norm_rel in _PROTECTED_EXACT or any(norm_rel.startswith(p) for p in _PROTECTED_PREFIXES):
             raise ValueError(f"Refusing write to protected path: {norm_rel!r}")
-        if base == ".env" or base.startswith(".env.") or base.endswith(".pem") or base.endswith(".key"):
+        if (
+            base == ".env"
+            or base.startswith(".env.")
+            or base.endswith(".pem")
+            or base.endswith(".key")
+            or any(seg == ".env" or seg.startswith(".env.") for seg in parts)
+        ):
             raise ValueError(f"Refusing write to credential/env path: {norm_rel!r}")
         if allowed_paths:
             ok = False
@@ -763,7 +771,7 @@ def run_coding_task(
     )
 
     out: dict[str, Any] = {
-        "ok": not degenerate_fail,
+        "ok": (not degenerate_fail) and (last_test_passed is not False),
         "passed": last_test_passed,
         "stopped_reason": stopped_reason,
         "summary": final_summary,

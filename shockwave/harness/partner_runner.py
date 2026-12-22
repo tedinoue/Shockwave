@@ -565,6 +565,11 @@ class PartnerManager:
         background: bool = False,
         max_turns: int = 10,
         reasoning_effort: str | None = None,
+        reasoning_budget_tokens: int | None = None,
+        enable_thinking: bool | None = None,
+        temperature: float | None = None,
+        test_seconds: int = 120,
+        test_seconds_with_reason: int = 300,
     ) -> str:
         active = self.active_ids()
         if len(active) >= self._max_concurrent:
@@ -595,6 +600,11 @@ class PartnerManager:
             max_turns=bounded_turns,
             background=background,
             reasoning_effort=reasoning_effort,
+            reasoning_budget_tokens=reasoning_budget_tokens,
+            enable_thinking=enable_thinking,
+            temperature=temperature,
+            test_seconds=test_seconds,
+            test_seconds_with_reason=test_seconds_with_reason,
         )
         task: asyncio.Task[PartnerRunRecord] = asyncio.create_task(coro)
         self._tasks[pid] = task
@@ -625,7 +635,13 @@ class PartnerManager:
 
         reports: list[str] = []
         for pid in target_ids:
-            rec = await self._tasks[pid]
+            try:
+                rec = await self._tasks[pid]
+            except Exception as exc:
+                rec = PartnerRunRecord(
+                    partner_id=pid, role="tester", goal="", work_dir=f"/tmp/partner_{pid}",
+                    max_turns=0, background=True, status="error", error=str(exc), finished_at=time.time(),
+                )
             self._records[pid] = rec
             rec.delivered = True
             reports.append(_format_partner_report(rec))
