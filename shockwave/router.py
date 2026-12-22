@@ -827,6 +827,29 @@ def _post_json(url: str, body: dict[str, Any], timeout: float = BACKEND_HTTP_TIM
         _CONN_POOL.release(host, port, conn, reusable)
 
 
+def backend_loaded_model(backends: list[Any]) -> dict[str, Any] | None:
+    """Return the loaded backend model {"model_alias", "reasoning"} read live from /v1/models.
+
+    Returns None when there is no backend, any read fails, no entry has status.value == "loaded",
+    or backends disagree. Never cached so it follows an engine swap without restarting the router.
+    """
+    seen: list[dict[str, Any]] = []
+    for b in backends:
+        try:
+            with urllib.request.urlopen(f"{b.url}/v1/models", timeout=2.0) as r:
+                data = json.loads(r.read().decode("utf-8", "replace")).get("data") or []
+            m = next(x for x in data if isinstance(x, dict) and ((x.get("status") or {}).get("value") == "loaded"))
+            alias = m.get("id")
+        except Exception:
+            return None
+        if not isinstance(alias, str) or not alias.strip():
+            return None
+        seen.append({"model_alias": alias, "reasoning": m.get("reasoning") if isinstance(m.get("reasoning"), dict) else None})
+    if not seen or any(s["model_alias"] != seen[0]["model_alias"] for s in seen):
+        return None
+    return seen[0]
+
+
 def backend_max_context(backends: list[Any]) -> int | None:
     """The window the backends serve, READ from each one's /health `max_context` on every call (no silent fallback):
     the smallest value when several, None when there is no backend, any /health read
@@ -1416,6 +1439,13 @@ def make_handler(router: SparkClusterRouter):
                         m["context_length"] = ctx
                         m["max_model_len"] = ctx
                 self._send_json(200, {"object": "list", "data": models})
+                return
+            if req_path == "/props":
+                lm = backend_loaded_model(router.backends)
+                if lm is None:
+                    self._send_json(503, {"error": "loaded model unknown (backend read failed or backends disagree)"})
+                else:
+                    self._send_json(200, lm)
                 return
             if req_path == "/v1/cluster/status":
                 health = router.check_health_all()

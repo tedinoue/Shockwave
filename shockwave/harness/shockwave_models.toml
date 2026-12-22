@@ -1,0 +1,236 @@
+# Shockwave per-model settings table. Edit freely; Shockwave reads and validates this file at task start.
+#
+# thinking : "on" or "off". Only some models can turn it off. Where a model cannot, "off" is refused with a message,
+#            because the engine would otherwise quietly run it at "low".
+# effort   : how hard to think, in the model's own words (listed in "efforts"). Ignored when thinking is off.
+# think    : most thinking tokens in one reply. Never write 0: the engine reads 0 as "no limit", not "off".
+# turns    : most replies allowed in that stage.
+#
+# [untested] is used for any model without its own section. A model's section lists only what differs from it.
+#
+# NOTES ARE PART OF THE SETTINGS (required by the loader). Every model section must have at least one,
+# and the loader refuses the file without them. When a run teaches you something about a model, add a note here
+# the same day. Each note has four required fields:
+#   added  : the date          trap   : what will catch you out
+#   do     : what to do        source : how we know (a run, a live check, the engine's code)
+# Put it under the model it concerns, or in the top [[notes]] group if it applies to every model. Delete when obsolete.
+
+
+# ===== NOTES FOR EVERY MODEL =====
+
+[[notes]]
+added  = 2026-12-22
+trap   = "A thinking limit of 0 does not mean off. It means unlimited."
+do     = 'Use thinking = "off". Shockwave refuses a limit of 0.'
+source = "engine code"
+
+[[notes]]
+added  = 2026-12-22
+trap   = "Effort low is not a limit. A hard problem can still run to the ceiling."
+do     = "Always set think as well as effort."
+source = "Mistral-5 overnight run: two replies at low reached 28,672 tokens"
+
+[[notes]]
+added  = 2026-12-22
+trap   = "Some models cannot turn thinking off. The engine accepts the request and thinks anyway."
+do     = "Check can_turn_thinking_off, or whether the engine lists none among the model's effort levels."
+source = "live check on Mistral-5; engine code for the others"
+
+[[notes]]
+added  = 2026-12-22
+trap   = "The engine keeps 4,096 tokens of every reply for the answer. A reply size of 4,096 leaves almost no thinking."
+do     = "Set the reply size to the thinking limit plus 4,096."
+source = "engine start-up settings and code; live check 2026-12-22"
+
+[[notes]]
+added  = 2026-12-22
+trap   = "With thinking off, the router sets temperature to 0 unless one is sent."
+do     = "Always send a temperature when thinking is off."
+source = "router code"
+
+[[notes]]
+added  = 2026-12-22
+trap   = "The router calls every model Qwen4, whatever is loaded."
+do     = "Use the name the engine reports (:8091/v1/models or :8091/props). Delete this note once the router passes it on."
+source = "live check with Mistral-5 loaded"
+
+
+# ===== STARTING VALUES FOR ANY UNTESTED MODEL =====
+
+[untested]
+status = "untested: suggested starting values"
+efforts = "ask the engine"        # it lists the words it accepts, and "none" when thinking can be turned off
+
+[untested.direct]                 # questions answered in one reply, no files
+multiple_choice = { thinking = "on", effort = "high", think = 61440 }   # start loose, tighten once measured
+hard_math       = { thinking = "on", effort = "high", think = 61440 }
+other           = { thinking = "on", effort = "high", think = 61440 }
+
+[untested.coding]
+sorting        = { thinking = "off" }                                    # sizing the task; falls back to low, think = 1
+planning       = { thinking = "on", effort = "low",  think = 8192 }
+first_turn     = { think = 8192 }                                        # thinking and effort come from the task size
+small_task     = { thinking = "on", effort = "low",  think = 16384 }
+medium_task    = { thinking = "on", effort = "high", think = 16384 }
+large_task     = { thinking = "on", effort = "high", think = 24576 }
+watchers       = { thinking = "on", effort = "low",  think = 4096 }
+signoff_small  = { thinking = "on", effort = "low",  think = 8192, turns = 5 }
+signoff_medium = { thinking = "on", effort = "low",  think = 8192, turns = 8 }
+signoff_large  = { thinking = "on", effort = "low",  think = 8192, turns = 12 }
+
+[untested.limits]
+fresh_start_at  = 50000           # total worker thinking with no answer file yet: summarize and restart clean
+write_answer_at = 100000          # total worker thinking: write the best answer now and finish
+test_seconds    = 120             # longest a self-test may run, Sign-Off included
+test_seconds_with_reason = 300
+
+
+# ===== MISTRAL-5 NANO =====
+
+[models."Mistral-5-Nano"]
+status  = "tuning, 2026-12-22"
+match   = "Mistral-5-Nano*"       # compared with the name the engine reports
+efforts = ["low", "high", "max"]
+can_turn_thinking_off = false     # "off" is quietly sent as "low"
+direct.multiple_choice = { thinking = "on", effort = "high", think = 32768 }   # over 32K: 1 right of 7
+direct.hard_math       = { thinking = "on", effort = "max",  think = 61440 }   # AIME 30 of 30
+coding.sorting         = { thinking = "on", effort = "low",  think = 1 }       # what happens today
+
+[[models."Mistral-5-Nano".notes]]
+added  = 2026-12-22
+trap   = "It has no off switch. Off is quietly run as low."
+do     = "Use low with a small limit when you want the least thinking."
+source = "live check"
+
+[[models."Mistral-5-Nano".notes]]
+added  = 2026-12-22
+trap   = "It knows only low, high and max. Medium becomes high, and xhigh becomes max."
+do     = "Write one of its own three words."
+source = "live check"
+
+[[models."Mistral-5-Nano".notes]]
+added  = 2026-12-22
+trap   = "On multiple choice, very long thinking is nearly always wrong: 1 right of 7 past 32K tokens."
+do     = "Keep the 32K limit."
+source = "overnight run, 198 GPQA questions"
+
+[[models."Mistral-5-Nano".notes]]
+added  = 2026-12-22
+trap   = "Hard maths is the opposite. Long thinking pays: 30 of 30, one of them at the 61K ceiling."
+do     = "Do not carry the multiple-choice limit over to maths."
+source = "overnight run, AIME 2025"
+
+[[models."Mistral-5-Nano".notes]]
+added  = 2026-12-22
+trap   = "v16.4 targeted 7-item check confirmed 32K MCQ cap cuts gpqa_full_102/108 wall 2.4-2.5x but flipped gpqa_full_108 (54.8K PASS -> 32.8K FAIL), while coding budgets (8K T1, 16K T2+, low P0/Sign-Off) cut wall 3.55x and tokens 3.75x with 5/5 PASS (0 accuracy loss)."
+do     = "Keep coding budgets (8K first_turn, 16K small/medium, low P0/Sign-Off); keep 32K MCQ cap accepting the ~1-item/198 tradeoff for ~60m saved."
+source = "2026-12-22 v16.4 7-item targeted run on Basalt 4a87bf759 (c=4)"
+
+
+# ===== QWEN4-35B =====
+
+[models."Qwen4-35B-A3B"]
+status  = "from one older run, 2026-12-21"
+match   = "Qwen4-35B-A3B*"
+efforts = ["low", "high", "xhigh"]
+can_turn_thinking_off = true
+direct.multiple_choice = { thinking = "on", effort = "high",  think = 61440 }  # over 32K: 9 right of 13
+direct.hard_math       = { thinking = "on", effort = "xhigh", think = 61440 }  # AIME 28 of 30
+coding.signoff_small   = { thinking = "on", effort = "low", think = 4096, turns = 3 }  # worth trying "off"
+coding.signoff_medium  = { thinking = "on", effort = "low", think = 4096, turns = 6 }
+coding.signoff_large   = { thinking = "on", effort = "low", think = 4096, turns = 8 }
+
+[[models."Qwen4-35B-A3B".notes]]
+added  = 2026-12-22
+trap   = "Long thinking on multiple choice often pays: 9 right of 13 past 32K tokens."
+do     = "Do not copy Mistral's 32K limit."
+source = "432-item run of 2026-12-21"
+
+[[models."Qwen4-35B-A3B".notes]]
+added  = 2026-12-22
+trap   = "On a hard coding task it can think past 200,000 tokens without ever writing an answer."
+do     = "Keep fresh_start_at and write_answer_at on."
+source = "432-item run of 2026-12-21: two items; a third stopped at 69,000"
+
+[[models."Qwen4-35B-A3B".notes]]
+added  = 2026-12-22
+trap   = "Its Sign-Off is slow because of rounds of tests, not thinking."
+do     = "Shorten Sign-Off with turns. Lowering think does little."
+source = "432-item run of 2026-12-21: 220 Sign-Offs"
+
+[[models."Qwen4-35B-A3B".notes]]
+added  = 2026-12-22
+trap   = "It knows only low, high and xhigh. Medium becomes high."
+do     = "Write one of its own three words."
+source = "live check of 2026-12-08"
+
+[[models."Qwen4-35B-A3B".notes]]
+added  = 2026-12-22
+trap   = "Turning thinking off on coding first_turn hurt both accuracy (2/3 vs 3/3, HumanEval_124 FAIL) and speed (389.1s vs 149.7s batch wall; HumanEval_77 needed Sign-Off rework), because effort=low Turn 1 is already tiny (3-14s)."
+do     = "Keep coding first_turn thinking ON (effort=low). Do not turn first-draft thinking off on Qwen4."
+source = "2026-12-22 paired ON vs OFF check on HumanEval_47/77/124 (v16.5, Basalt 4a87bf759)"
+
+[[models."Qwen4-35B-A3B".notes]]
+added  = 2026-12-22
+trap   = "v16.5 6-item Qwen4 slice confirmed 4/4 coding PASS (rescued arc194_e 42/42 from v16.2 FAIL; 2.25x wall and 1.66x token speedup; 50K relays fired 2/0err) and gpqa_full_076 PASS at 61,509 tokens."
+do     = "Keep Qwen4 61,440 MCQ cap, 50K/100K whole-task guardrails, and coding budgets."
+source = "2026-12-22 v16.5 6-item comparison slice on Basalt 4a87bf759 (c=4)"
+
+
+# ===== UNTESTED MODELS WITH KNOWN TRAPS =====
+# These run on the untested values. Check each match against the name the engine reports the first time you load it.
+
+[models."Hy4-flash"]
+status  = "untested"
+match   = "Hy4-flash*"
+efforts = ["high", "max"]
+can_turn_thinking_off = true
+[[models."Hy4-flash".notes]]
+added  = 2026-12-22
+trap   = "It has no low. Asking for low quietly runs it at high."
+do     = "Rely on think limits, or turn thinking off."
+source = "engine code; not run"
+
+[models."Gemma-4"]
+status  = "untested"
+match   = "Gemma*4*"
+efforts = []
+can_turn_thinking_off = true
+[[models."Gemma-4".notes]]
+added  = 2026-12-22
+trap   = "It has no effort levels at all, only on and off. Effort is ignored."
+do     = "Control it with thinking and think."
+source = "engine code; not run"
+
+[models."Muse-Glimmer-1.5"]
+status  = "untested"
+match   = "Muse*Glimmer*"
+efforts = ["low", "medium", "high", "xhigh"]
+can_turn_thinking_off = false
+[[models."Muse-Glimmer-1.5".notes]]
+added  = 2026-12-22
+trap   = "It has no off switch. Off is quietly run as low."
+do     = "Use low with a small limit."
+source = "engine code; not run"
+
+[models."Inkling-2-Mini"]
+status  = "untested"
+match   = "Inkling*2*"
+efforts = ["minimal", "low", "medium", "high"]
+can_turn_thinking_off = false
+[[models."Inkling-2-Mini".notes]]
+added  = 2026-12-22
+trap   = "Off still opens a short block of thinking, and the engine may list it as able to turn off."
+do     = "Treat it as a model that cannot turn thinking off."
+source = "engine code; not run"
+
+[models."GLM-5.3-Flash"]
+status  = "untested"
+match   = "GLM-5.3-Flash*"
+efforts = ["low", "high", "max"]
+can_turn_thinking_off = false
+[[models."GLM-5.3-Flash".notes]]
+added  = 2026-12-22
+trap   = "The engine's own notes disagree on whether thinking can be turned off. Medium becomes high."
+do     = "Treat it as no until someone checks it live."
+source = "engine code; not run"
