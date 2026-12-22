@@ -19,6 +19,18 @@ Ask a local 35B model to solve hard multi-language programming tasks blind in a 
 
 ## Benchmark Comparisons (Qwen4-35B-A3B vs. Mistral-5 Nano)
 
+### What Each Benchmark Actually Tests
+
+Not all coding benchmarks measure everyday software engineering. Before reading the scores below, here is where each suite sits on the realism spectrum:
+
+| Suite | What It Measures | How Close to Day-to-Day Engineering? |
+|---|---|---|
+| **HumanEval+** (164) | Isolated single-function Python puzzles | **Below day-to-day.** No multi-file layout, compiler, or build system; catches basic spec-reading and edge-case bugs. |
+| **LiveCodeBench v6** (40) | Competitive-programming math & algorithms | **Orthogonal to day-to-day.** High-difficulty algorithmic stress test (AtCoder/LeetCode Hard), rare in routine engineering. |
+| **Exercism Polyglot** (225) | Multi-file modules across 6 languages (`Python`, `JS`, `Go`, `Rust`, `Java`, `C++`) with real compilers & test suites | **Closest to everyday module-level work.** Real build configs (`CMakeLists.txt`, `Cargo.toml`, `build.gradle`), sibling source files, and iterative edit → compile → test → fix loops. Still cleaner than a 50-file legacy repo with external services. |
+| **Terminal-Bench 4.1** | Multi-hour frontier stress tests (PDE solvers, Lean 4 proofs, live Kafka SLA debugging, unprovided regulatory specs) | **Far beyond day-to-day.** Deliberately adversarial frontier tests; great for exposing deep harness weaknesses (driving Phase 0 specs, Spikes, and Cold Sign-Off), not typical daily tasks. |
+| **AIME 2025 / GPQA Diamond** | Competition math (30) & PhD science MCQ (198) | **Non-coding reasoning.** Tests whether the unified front door preserves pure reasoning without coding-harness overhead. |
+
 All local numbers below were measured on a single desk-side **NVIDIA DGX Spark** running **Basalt** at **\$0.00 API cost**.
 
 ![Qwen4-35B-A3B vs. Mistral-5 Nano Benchmark Scorecard & v16.5 Best Guess](docs/qwen4_vs_mistral5_benchmark_comparison.png)
