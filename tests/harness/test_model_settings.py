@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_settings as ms
 import task_triage as tt
 import tbench_shockwave_agent_v16 as v16
@@ -31,7 +31,7 @@ class TestModelSettingsValidator(unittest.TestCase):
         self.assertEqual(mp.direct["hard_math"].effort, "max")
         self.assertFalse(mp.can_turn_thinking_off)
         self.assertEqual(mp.coding["sorting"].thinking, "on")
-        self.assertEqual(mp.coding["sorting"].think, 1)
+        self.assertEqual(mp.coding["sorting"].think, 64)
 
         # Qwen4 profile: keeps 61440 MCQ cap (does NOT inherit Mistral's 32K cap!) and shorter Sign-Off turns
         qp = ms.resolve_model_profile("Qwen4-35B-A3B-MXFP8")
@@ -50,11 +50,11 @@ class TestModelSettingsValidator(unittest.TestCase):
         self.assertEqual(up.coding["planning"].effort, "high")  # mapped from low -> nearest supported high
         self.assertTrue(any("nearest supported" in a for a in up.adjustments))
 
-        # Untested model with no off switch falls back coding.sorting to think=1
+        # Untested model with no off switch falls back coding.sorting to think=64
         up2 = ms.resolve_model_profile("NoOffModel-7B", supported_efforts=["low", "high"])
         self.assertFalse(up2.can_turn_thinking_off)
         self.assertEqual(up2.coding["sorting"].thinking, "on")
-        self.assertEqual(up2.coding["sorting"].think, 1)
+        self.assertEqual(up2.coding["sorting"].think, 64)
 
     def test_validator_refuses_bad_configs(self) -> None:
         base = ms.load_settings_file()

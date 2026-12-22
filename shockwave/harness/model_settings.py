@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-model Shockwave settings loader, validator, and engine model detector (Shockwave v16.6).
+"""Per-model Shockwave settings loader, validator, and engine model detector (Ted 2026-12-22 05:34 EST).
 
 Reads and validates `shockwave_models.toml` beside Shockwave:
   - Enforces required `[[notes]]` (added, trap, do, source) globally and per model section.
@@ -220,7 +220,7 @@ class ModelProfile:
             low_eff = _nearest_effort("low", self.efforts)
             if low_eff:
                 kw["reasoning_effort"] = low_eff
-            kw["reasoning_budget_tokens"] = 1
+            kw["reasoning_budget_tokens"] = 64
             return kw
         eff = st.effort or fallback_effort
         if eff:
@@ -310,10 +310,10 @@ def resolve_model_profile(
         if thinking == "off" and not can_off:
             # Inherited from [untested] (e.g. coding.sorting) on a model without an off switch
             low_eff = _nearest_effort("low", efforts)
-            adjustments.append(f"{label}: thinking='off' unsupported -> on, effort={low_eff}, think=1")
+            adjustments.append(f"{label}: thinking='off' unsupported -> on, effort={low_eff}, think=64")
             thinking = "on"
             effort = low_eff
-            think = 1
+            think = 64
         elif thinking == "on" and effort is not None:
             if not efforts:
                 adjustments.append(f"{label}: effort='{effort}' dropped (model has no effort tiers)")
@@ -380,7 +380,7 @@ def detect_loaded_model(
     if eng_fallback not in candidates:
         candidates.append(eng_fallback)
 
-    # 1. Check /props FIRST (:8001/props returns {"model_alias": "...", "reasoning": {"supported_efforts": [...]}})
+    # 1. Check /props FIRST (Cal #21256: :8001/props returns {"model_alias": "...", "reasoning": {"supported_efforts": [...]}})
     for url in candidates:
         props = _http_get_json(f"{url}/props", timeout=timeout)
         if isinstance(props, dict) and props.get("model_alias"):
