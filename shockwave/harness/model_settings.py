@@ -380,7 +380,7 @@ def detect_loaded_model(
     if eng_fallback not in candidates:
         candidates.append(eng_fallback)
 
-    # 1. Check /props FIRST (Cal #21256: :8001/props returns {"model_alias": "...", "reasoning": {"supported_efforts": [...]}})
+    # 1. Check /props FIRST (:8001/props returns {"model_alias": "...", "reasoning": {"supported_efforts": [...]}})
     for url in candidates:
         props = _http_get_json(f"{url}/props", timeout=timeout)
         if isinstance(props, dict) and props.get("model_alias"):

@@ -5,7 +5,7 @@ Contracts:
   1. Direct local LAN/Tailscale connection to DGX Spark Hibana (`SPARK_HIBANA_URL`, default
      `http://127.0.0.1:8001`) — NEVER sends `Authorization` headers or routes to metered cloud APIs.
   2. Always streams via SSE (`stream: true`) so tokens flow continuously every ~20 ms, avoiding the
-     household ~14 s idle-open HTTP response cutoff (shared/SPARK_CHAT_SPEC.md §3) even on long T=2
+     ~14 s idle-open HTTP response cutoffs even on long
      `<think>` verification runs, while measuring exact client TTFT and decode tok/s.
   3. Separates inline `<think>...</think>` and delta `reasoning_content` cleanly from visible `content`.
   4. `run_batch()` dispatches up to `max_concurrency` (default 6, matching `HIBANA_MAX_BATCH=6`) requests

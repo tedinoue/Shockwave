@@ -13,6 +13,7 @@ Ask a local 35B model to solve hard multi-language programming tasks blind in a 
 - **Single benchmark-agnostic 4-tier front door (`shockwave/harness/`):** Automatic 1-call triage routes every prompt into `TIER_0_DIRECT` (non-coding pass-through), `TIER_1_FAST` (single-file coding + cold Sign-Off), `TIER_2_STANDARD` (compact Phase 0 spec alignment + cached Critic/Mentor watchers + Sign-Off), or `TIER_3_DEEP` (full 4-stage team pipeline with Phase 0.5 empirical spikes and 200K/50K context relays), with dynamic upward escalation when a task proves harder than expected.
 - **Per-model settings table (`shockwave/harness/shockwave_models.toml`):** All model-specific thinking budgets, effort tiers, Sign-Off turn caps, whole-task runaway limits (`50K` relay / `100K` write-answer), and empirical `[[notes]]` live in one editable, strictly validated TOML file—auto-selected from the router's live `GET /props` endpoint.
   - See **[docs/MODEL_SETTINGS_GUIDE.md](docs/MODEL_SETTINGS_GUIDE.md)** for full tweaking instructions, safety guardrails, and how to add new models.
+- **Agent usage guide ([AGENTS.md](AGENTS.md)):** Concise operating manual for coding agents (Claude Code, Codex, Antigravity, MCP/HTTP/CLI callers) covering endpoints, route aliases, timeouts, KV-cache rules, and safety boundaries.
 - **Live `GET /props` model reporting (`shockwave/router.py`):** Reads the backend's active model alias and `supported_efforts` on every request so Shockwave follows model swaps without restarting the router.
 
 ---
