@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 0: Pre-Coding Spec & Test-Plan Gate (3-Way Alignment, Shockwave v16).
+"""Phase 0: Pre-Coding Spec & Test-Plan Gate (3-Way Alignment, Ted 2026-12-21).
 
 CONTENT-JUDGMENT-REVIEWED: only checks exact Critic protocol verdict sentinel ('AGREED' vs 'REVISE')
 and final-turn `<tool_call>` leak guard; never parses or scores LLM spec quality via regex.
@@ -45,7 +45,7 @@ except ImportError:  # Mac-side unit tests without harbor installed
     BaseEnvironment = Any  # type: ignore[misc,assignment]
     AgentContext = Any  # type: ignore[misc,assignment]
 
-DEFAULT_BASE_URL = os.environ.get("SHOCKWAVE_URL") or os.environ.get("SPARK_SHOCKWAVE_URL", "http://127.0.0.1:8001")
+DEFAULT_BASE_URL = os.environ.get("SPARK_SHOCKWAVE_URL", "http://100.82.216.125:8001")
 DEFAULT_MODEL = "qwen4-35b-a3b-auto"
 DEGENERATE_LOG_CAP = 2 * 1024 * 1024
 MAX_REPO_SNAPSHOT_CHARS = 12_000
@@ -181,6 +181,10 @@ PHASE0_CRITIC_VERDICT_TOOL: list[dict[str, Any]] = [
                     "findings": {
                         "type": "string",
                         "description": "If AGREED: 1-3 short confirmation bullets (or empty). If REVISE: numbered list of 1-6 concrete [WORKER]/[PARTNER]/[BOTH] blockers.",
+                    },
+                    "same_blockers_as_last_round": {
+                        "type": "boolean",
+                        "description": "On Round 2+ with verdict=REVISE only: set true ONLY if the remaining blockers are substantially the same unresolved blockers you flagged in the immediately preceding round; otherwise false.",
                     },
                 },
                 "required": ["verdict", "findings"],
@@ -327,7 +331,7 @@ def parse_spike_verdict(text: str) -> str:
 
 def parse_critic_verdict(text: str) -> bool:
     """Fail-closed protocol check on Critic's line-1 sentinel ('AGREED' vs 'REVISE').
-    No prose phrase matching (structured verdict): primary path is structured `submit_verdict` tool."""
+    No prose phrase matching (Pons #21234): primary path is structured `submit_verdict` tool."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     if not lines:
         return False
@@ -340,16 +344,6 @@ def parse_critic_verdict(text: str) -> bool:
         if norm in ("REVISE", "NOT AGREED", "DISAGREE"):
             return False
     return True
-
-
-def _is_repeated_blocker(prev_text: str, cur_text: str) -> bool:
-    """True when consecutive REVISE outputs repeat essentially the same blocker set (Jaccard >= 0.75)."""
-    def _tok_set(s: str) -> set[str]:
-        return {w for w in re.findall(r"[a-z0-9_]{3,}", (s or "").lower()) if w not in ("revise", "worker", "partner", "both", "spec", "round")}
-    a, b = _tok_set(prev_text), _tok_set(cur_text)
-    if not a or not b:
-        return False
-    return (len(a & b) / len(a | b)) >= 0.75
 
 
 async def _collect_repo_snapshot(environment: Any) -> str:
@@ -591,6 +585,7 @@ async def _run_critic_round(
 
     critic_text = ""
     agreed_from_tool: bool | None = None
+    same_blockers = False
     last_err: Exception | None = None
     _sig_c = inspect.signature(chat_fn).parameters
     _c_kw: dict[str, Any] = {}
@@ -634,6 +629,8 @@ async def _run_critic_round(
                         f_txt = str(args.get("findings") or "").strip()
                         if v_raw in ("AGREED", "REVISE"):
                             agreed_from_tool = (v_raw == "AGREED")
+                            sb_raw = args.get("same_blockers_as_last_round")
+                            same_blockers = (v_raw == "REVISE" and isinstance(sb_raw, bool) and sb_raw)
                             critic_text = f"{v_raw}\n{f_txt}".strip()
                             break
                 except Exception:
@@ -647,7 +644,7 @@ async def _run_critic_round(
 
     stats.wall_s = round(time.monotonic() - t0, 2)
     agreed = agreed_from_tool if agreed_from_tool is not None else parse_critic_verdict(critic_text)
-    return critic_text, agreed, stats
+    return critic_text, agreed, same_blockers, stats
 
 
 async def run_phase0_spec_gate(
@@ -826,7 +823,7 @@ async def run_phase0_spec_gate(
                 partner_spec = p_text
 
         prev_critic_text = critic_text if rnum > 1 else ""
-        c_text, is_agreed, c_stats = await _run_critic_round(
+        c_text, is_agreed, same_blockers, c_stats = await _run_critic_round(
             instruction=instruction,
             repo_snapshot=repo_snapshot,
             worker_spec=worker_spec,
@@ -867,7 +864,7 @@ async def run_phase0_spec_gate(
         (p0_dir / f"round_{rnum}_critic.md").write_text(critic_text)
         if agreed:
             break
-        if rnum >= 2 and _is_repeated_blocker(prev_critic_text, critic_text):
+        if rnum >= 2 and same_blockers:
             break
 
     after_files = await _snapshot_workspace_files(environment)

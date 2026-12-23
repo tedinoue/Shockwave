@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import phase0_spec_gate as p0
 
 
@@ -41,21 +41,51 @@ class TestPhase0VerdictParsing(unittest.TestCase):
         self.assertFalse(p0.parse_critic_verdict(""))
         self.assertFalse(p0.parse_critic_verdict("REVISE\n1. [BOTH] Missing p99 SLA."))
         self.assertFalse(p0.parse_critic_verdict("NOT AGREED\nMissing formula term."))
-        # Fail-closed: prose containing "actually no" or "not agreed" must NOT turn AGREED into FAIL
+        # Prose prose containing "actually no" or "not agreed" must NOT turn AGREED into FAIL
         self.assertTrue(p0.parse_critic_verdict("AGREED\nThere are actually no blocking gaps left."))
         self.assertTrue(p0.parse_critic_verdict("AGREED\nItems not agreed in round 1 are now resolved."))
         self.assertFalse(p0.parse_critic_verdict("AGREED\nREVISE"))
-        # Repeated-blocker detector
-        self.assertTrue(p0._is_repeated_blocker(
-            "REVISE\n1. [BOTH] Run G1 and G2 empirical spikes before proceeding.",
-            "REVISE\n1. [BOTH] Must run G1 and G2 empirical spikes before proceeding.",
-        ))
-        self.assertFalse(p0._is_repeated_blocker(
-            "REVISE\n1. [WORKER] Missing timeout constraint.",
-            "REVISE\n1. [PARTNER] Circular brute-force oracle on N=100.",
-        ))
+        # No no word-overlap script heuristic; Critic judges repeat blockers via submit_verdict boolean
+        self.assertFalse(hasattr(p0, "_is_repeated_blocker"))
         # Phase 0 Critic prompt explicitly states NO PROGRAMMING boundary
         self.assertIn("NO programming, test execution, or shell probes", p0.PHASE0_CRITIC_SYSTEM)
+
+    def test_same_blockers_boolean_stops_loop_only_when_critic_flags_it(self) -> None:
+        async def _run(flag_on_r2: bool) -> int:
+            env = FakeEnv()
+            critic_n = {"n": 0}
+
+            def fake_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=600.0):
+                sys_p = messages[0]["content"]
+                if "You are the Independent Red-Team Critic" in sys_p:
+                    critic_n["n"] += 1
+                    args = {
+                        "verdict": "REVISE",
+                        "findings": "1. [WORKER] Sort ascending by timestamp, spec sorts by account id.",
+                        "same_blockers_as_last_round": bool(flag_on_r2 and critic_n["n"] == 2),
+                    }
+                    return {
+                        "content": "",
+                        "finish_reason": "tool_calls",
+                        "tool_calls": [{"id": f"sv{critic_n['n']}", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps(args)}}],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+                    }
+                return {"content": "## Spec\nDraft", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
+
+            with tempfile.TemporaryDirectory() as td:
+                res = await p0.run_phase0_spec_gate(
+                    instruction="Sort output.",
+                    environment=env,
+                    base_url="http://x",
+                    model="m",
+                    chat_fn=fake_chat,
+                    logs_dir=Path(td),
+                    max_rounds=4,
+                )
+                return res.rounds_used
+
+        self.assertEqual(asyncio.run(_run(flag_on_r2=True)), 2)
+        self.assertEqual(asyncio.run(_run(flag_on_r2=False)), 4)
 
 
 class TestPhase0Loop(unittest.TestCase):
