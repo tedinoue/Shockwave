@@ -84,20 +84,22 @@ Tested whether disabling thinking (`enable_thinking=False, temperature=1.0`) on 
 
 > **Harness scope:** Polyglot 225 ran on Shockwave's lean Tier-1 prospective tool loop (`tier1_runner.py`, `4` Docker test runs max) **without** Phase 0 spec alignment, Stage 0.5 spikes, cached Critic/Mentor watchers, or Cold Independent Sign-Off—because Exercism already supplies a live hidden Docker test suite. Mistral-5 used our `v16.5` `shockwave_models.toml` budgets (`8K` Turn 1 `low`, `16K` Turn 2+ `high`, `temp = 1.0`, `verify_gate = "off"`), whereas Qwen4's Dec 14 run used `temp = 0.5` and `32K` on every turn (so the `-58.5%` token drop reflects both `v16.5` tuning and the model).
 
+> **Corrected on December 25, 2026.** Qwen4 has 208 of 225, not 210. In two answers (`grade-school` and `zipper` in JavaScript) the model had read the hidden test file with its own code. We count them as failed, and the table and the numbers below are recalculated. The picture still shows the old 210. Also, 97 of the 225 Qwen4 exercises were continued from an earlier step, after we removed limits that mostly cut off long test output. [Details and results of others](../benchmarks/432/COMPARISON.md#polyglot).
+
 ![Mistral-5 Nano MXFP4 Complete Scorecard](mistral5_nano_shockwave_scorecard.png)
 
 | Language | N | Mistral-5 (`v16.5`, `c=8`) | Qwen4 (`Dec 14`, `c=12`) | Delta |
 |---|---:|---:|---:|---:|
 | **C++** | 26 | **`26 / 26` (`100.0%`)** | `26 / 26` (`100.0%`) | `0` |
-| **JavaScript** | 49 | `48 / 49` (`98.0%`) | `48 / 49` (`98.0%`) | `0` |
+| **JavaScript** | 49 | **`48 / 49` (`98.0%`)** | `46 / 49` (`93.9%`) | **`+2` (`+4.1 pp`)** |
 | **Python** | 34 | `33 / 34` (`97.1%`) | `34 / 34` (`100.0%`) | `-1` |
 | **Rust** | 30 | **`29 / 30` (`96.7%`)** | `24 / 30` (`80.0%`) | **`+5` (`+16.7 pp`)** |
 | **Java** | 47 | **`44 / 47` (`93.6%`)** | `42 / 47` (`89.4%`) | **`+2` (`+4.2 pp`)** |
 | **Go** | 39 | `36 / 39` (`92.3%`) | `36 / 39` (`92.3%`) | `0` |
-| **Total (Pass@4)** | **225** | **`216 / 225` (`96.0%`)** | **`210 / 225` (`93.3%`)** | **`+6` (`+2.7 pp`)** |
+| **Total (Pass@4)** | **225** | **`216 / 225` (`96.0%`)** | **`208 / 225` (`92.4%`)** | **`+8` (`+3.6 pp`)** |
 
-- **Pass@K curve (225):** Mistral-5 Pass@1 `29.3%` (`66`), **Pass@2 `75.1%` (`169`)**, Pass@3 `90.7%` (`204`), Pass@4 **`96.0%` (`216`)** vs. Qwen4 Pass@1 `15.1%`, Pass@2 `57.3%`, Pass@3 `83.6%`, Pass@4 `93.3%`.
-- **Paired complementarity:** `both_pass = 203`, `mistral_only = 13`, `qwen_only = 7`, `both_fail = 2` (`java/hangman`, `java/rational-numbers`), **Union = `223 / 225` (`99.1%`)**, exact McNemar `p = 0.263`.
+- **Pass@K curve (225):** Mistral-5 Pass@1 `29.3%` (`66`), **Pass@2 `75.1%` (`169`)**, Pass@3 `90.7%` (`204`), Pass@4 **`96.0%` (`216`)** vs. Qwen4 Pass@1 `15.1%`, Pass@2 `57.3%`, Pass@3 `83.1%`, Pass@4 `92.4%`.
+- **Paired complementarity:** `both_pass = 201`, `mistral_only = 15`, `qwen_only = 7`, `both_fail = 2` (`java/hangman`, `java/rational-numbers`), **Union = `223 / 225` (`99.1%`)**, exact McNemar `p = 0.134`.
 - **Throughput & latency (`c=8`, `2h 22m 52s` total wall, `0` errors):** `1,266,238` total tokens (`-58.5%` vs. Qwen4 `3,054,072`), median wall `228.0s` (`323.2s` Qwen4), mean `2.05` test runs, Turn TTFT median `1,441 ms` (`p90 = 2,679 ms`, `n=1,683` turns), `tg` median `19.7 tok/s/stream` (`~157 tok/s` aggregate), `47–50 GiB` RAM free, `0` swap growth.
 
 ---

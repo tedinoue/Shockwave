@@ -92,3 +92,46 @@ All numbers except ours come from [Epoch AI's data file](https://epoch.ai/data/b
 ## Mistral-5 Nano
 
 Shockwave has not shown a gain with every model. Mistral-5 Nano passes 92.0% of the 175 contest problems with one answer ([ErwanLorteau](https://github.com/ErwanLorteau/mistral-5-nano-benchmarks)). With Shockwave v16.3.1 it passed 36 of our 40 (90.0%). We have not repeated that test with 0.21.1.
+
+<a id="polyglot"></a>
+## Everyday coding: Exercism Polyglot
+
+This test is not part of the 432 questions: 225 exercises in C++, Go, Java, JavaScript, Python and Rust. Our results are from December 13 to 22 and older versions of Shockwave. We have not repeated them with 0.21.1.
+
+**The score depends on how often a model may try.** So there are two tables.
+
+**The usual rule: the program [Aider](https://aider.chat/docs/leaderboards/) with two tries.** After the first try the model sees the test output.
+
+| Model | Where | Percent | Right | Source |
+|---|---|---:|---:|---|
+| GPT-5, high effort | cloud | 88.0 | | [Aider](https://aider.chat/docs/leaderboards/), August 2025 |
+| DeepSeek-V3.2-Exp, with thinking | open, cloud service | 74.2 | | [Aider](https://aider.chat/docs/leaderboards/), October 2025 |
+| Qwen AgentWorld 35B A3B, 4-bit | local | 70.2 | 158 of 225 | [Sergey Kovalov](https://sergeykovalov.com/local-models-aider-polyglot-benchmark/), July 2026 |
+| Ornith 1.0 35B, 4-bit | local | 69.3 | 156 of 225 | Sergey Kovalov, July 2026 |
+| **Qwen4-35B-A3B, 8-bit** | **local** | **68.0** | 153 of 225 | our run, December 13, through the Shockwave router |
+| Qwen3 Coder Next, 3-bit | local | 64.4 | 145 of 225 | Sergey Kovalov, July 2026 |
+| Qwen3.6-35B-A3B, 8-bit | local | 62.2 | 140 of 225 | [LLMKube](https://llmkube.com/blog/m5-max-aider-polyglot-and-finops) |
+| Qwen3.6-35B-A3B, 4-bit | local | 52.0 | 117 of 225 | Sergey Kovalov, July 2026 |
+
+The official board has no entry after October 3, 2025. We found no result we trust for the cloud models of 2026.
+
+**Work loops: the model works in steps and gets test results back.**
+
+| System | Percent | Right | Tries | Source |
+|---|---:|---:|---|---|
+| **Shockwave loop, Mistral-5 Nano** | **96.0** | 216 of 225 | up to 4 test runs | our run, December 22 |
+| Refact.ai with Claude 3.7 Sonnet and thinking (cloud) | 93.3 | | 30 steps | [Refact.ai](https://refact.ai/blog/2025/refact-ai-agent-achieves-93-3-on-aider-polyglot-benchmark/), April 2025 |
+| **Shockwave loop, Qwen4-35B-A3B** | **92.4** | 208 of 225 | up to 4 test runs | our run, December 14 |
+| Plain loop with the same tools, Qwen4-35B-A3B | 88.0 | 198 of 225 | up to 4 test runs | our run, December 14 |
+| little-coder with Qwen3.6-35B-A3B, 4-bit | 78.7 | 177 of 225 | 2 tries of many steps | [little-coder](https://github.com/itayinbarr/little-coder/blob/main/docs/benchmark-qwen3.6-35b-a3b.md), April 2026 |
+
+After two test runs, our loop stood at 75.1% with Mistral-5 Nano and 57.3% with Qwen4-35B-A3B. The third and fourth run brought the rest.
+
+**Corrected on December 25, 2026.** We first published 210 for our loop with Qwen4-35B-A3B and 202 for the plain loop. In some answers the model had written code that read the hidden test file and showed it to the model. We now count these as failed:
+
+- our loop: `grade-school` and `zipper` in JavaScript
+- the plain loop: `bowling` and `react` in JavaScript, `hangman` in Python, `variable-length-quantity` in Java
+
+We searched everything the models wrote in these runs for access to the test files. The run with Mistral-5 Nano has no such case. We cannot say whether the results of others were checked for this.
+
+**The two runs with Qwen4-35B-A3B were repaired once.** An early version of the loop cut off long test output and, in a few cases, the model's earlier thoughts. We removed these limits and continued the affected exercises from the point where they had struck: 97 of 225 in our loop, 88 in the plain loop. Before that they had 205 and 194, by the old count.

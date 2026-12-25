@@ -69,9 +69,13 @@ For 86 of the 198 science questions the time is estimated from the number of tok
 | System | Solved |
 |---|---:|
 | Shockwave loop, Mistral-5 Nano | 216 of 225 (96.0%) |
-| Shockwave loop, Qwen4-35B-A3B | 210 of 225 (93.3%) |
-| Plain loop with the same tools and four test rounds, Qwen4-35B-A3B | 202 of 225 (89.8%) |
+| Shockwave loop, Qwen4-35B-A3B | 208 of 225 (92.4%) |
+| Plain loop with the same tools and four test rounds, Qwen4-35B-A3B | 198 of 225 (88.0%) |
 | Aider, two passes, Qwen4-35B-A3B | 153 of 225 (68.0%) |
+
+**Corrected on December 25:** we first published 210 and 202 for the two loops with Qwen4-35B-A3B. In two and four of these answers, the model had read the hidden tests with its own code. We now count them as failed. The run with Mistral-5 Nano has no such case.
+
+**[Results of others on this test, and the details of the correction](benchmarks/432/COMPARISON.md#polyglot).** For example, a similar work loop with Claude 3.7 Sonnet in the cloud reached 93.3% in April 2025.
 
 More in [docs/BENCHMARKS.md](docs/BENCHMARKS.md), which also covers the older versions and Mistral-5 Nano.
 
