@@ -37,6 +37,12 @@ The same questions, answered by cloud models in our own test of December 8 (the 
 - **The questions are public,** and we developed Shockwave on some of them. The 40 contest problems had been run in full six times before.
 - **Some scores are doubtful or wrong.**<sup>[1](#footnote-1)</sup>
 
+### Next to other published results
+
+![Percent correct on four public tests: Shockwave with Qwen4-35B-A3B next to the same model with one answer, other open models and cloud models. Contest programming: Shockwave 97.5, Gemini 4 Hydrogen 95.0, the model with one answer 76.6. In the other three tests Shockwave is level with the model alone, and the best cloud models are ahead.](docs/shockwave_comparison.png)
+
+The contest scores are not like for like: Shockwave may run its own tests, and the others give one answer. **[Every number with its source](benchmarks/432/COMPARISON.md)**, collected on December 25, 2026.
+
 ### How long it takes
 
 One question at a time on one DGX Spark:

@@ -22,6 +22,7 @@ Three contest problems took 5.2 of the 13.8 hours.
 | [results.csv](results.csv) | The same as data |
 | [LIVECODEBENCH.md](LIVECODEBENCH.md), [HUMANEVAL.md](HUMANEVAL.md), [AIME.md](AIME.md), [GPQA.md](GPQA.md) | Each test in detail: what it asks, how Shockwave handles it, every miss with its reason |
 | [checks/](checks/) | Programs we used to check our own answers |
+| [COMPARISON.md](COMPARISON.md) | Results of other open and cloud models on the same tests, with sources |
 
 ## How far to trust the number
 
