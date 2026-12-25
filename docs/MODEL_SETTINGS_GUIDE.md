@@ -1,6 +1,6 @@
 # Tuning Shockwave: Per-Model Settings Guide (`shockwave_models.toml`)
 
-Shockwave `v16.5` moves all model-specific inference knobs—thinking budgets, effort levels, sign-off turn limits, and whole-task runaway caps—out of Python code and into a single human-readable file:
+All model-specific settings of Shockwave (thinking budgets, effort levels, limits for a whole task) are in one readable file:
 
 ```text
 shockwave/harness/shockwave_models.toml
@@ -64,8 +64,7 @@ can_turn_thinking_off = true
 | Key | Used For | Tuning Guidance |
 |---|---|---|
 | `direct.multiple_choice` | Multiple-choice science/reasoning (e.g., GPQA Diamond) | **Model-dependent!** On Mistral-5 Nano, thinking past `32,768` tokens on MCQ was mostly spin (`1/7` accuracy on the slowest runs), so `think = 32768` saves ~60m for ~1 item/198. On Qwen4-35B-A3B, long MCQ thinking paid off (`9/13` right past `32K`), so Qwen4 keeps `think = 61440`. |
-| `direct.hard_math` | Competition math (e.g., AIME) | Keep generous (`61440` at top effort `max`/`xhigh`). Do not copy MCQ caps over to math. |
-| `direct.general` | Everyday questions & general prompts | Moderate effort (`high`, `16384`) keeps latency low without starving reasoning. |
+| `direct.other` | Maths and every other question without choices (e.g., AIME) | Keep generous (`61440` at the top effort, `max` or `xhigh`). Do not copy multiple-choice caps over to maths. (Up to v16.6 there was a separate `hard_math` row, which no code read.) |
 
 ### Coding-Mode Rows (`TIER_1_FAST`, `TIER_2_STANDARD`, `TIER_3_DEEP`)
 
@@ -73,25 +72,28 @@ Each row accepts `{ thinking = "on"|"off", effort = "<word>", think = <int>, tur
 
 | Key | Stage | What Tweaking It Does |
 |---|---|---|
-| `coding.triage` | Initial 1-call complexity classifier | Keep tiny (`effort = "low", think = 512`). Higher budgets add latency with no routing benefit. |
-| `coding.plan` | Phase 0 spec & test-plan alignment (`TIER_2` / `TIER_3`) | `effort = "low", think = 4096` prevents multi-minute spec-committee stalls (cut `abc390_f` Phase 0 from 80m to <5m). |
-| `coding.first_turn` | Worker's Turn 1 | `effort = "low", think = 8192` stops Turn-1 monologue cutoffs while letting the model explore/write immediately. **Caution:** Do not set `thinking = "off"` on Qwen4—paired testing showed `thinking = "off"` hurt both accuracy (`2/3` vs `3/3`) and wall time (`2.6×` slower due to Sign-Off rework). |
+| `coding.sorting` | Initial 1-call complexity classifier | Keep tiny: thinking off, or `effort = "low", think = 64` for models that cannot turn it off. Higher budgets add latency with no routing benefit. |
+| `coding.planning` | Phase 0 spec & test-plan alignment (`TIER_2` / `TIER_3`) | `effort = "low", think = 8192` prevents multi-minute planning stalls (cut `abc390_f` Phase 0 from 80m to <5m). |
+| `coding.first_turn` | Worker's Turn 1 | `effort = "low", think = 8192` stops Turn-1 monologue cutoffs while letting the model explore/write immediately. **Caution:** Do not set `thinking = "off"` on Qwen4—paired testing showed `thinking = "off"` hurt both accuracy (`2/3` vs `3/3`) and wall time (`2.6×` slower). |
 | `coding.small_task` | `TIER_1_FAST` coding turns (Turn 2+) | `effort = "low", think = 16384` keeps simple single-file tasks fast (`30–90s`). |
 | `coding.medium_task` | `TIER_2_STANDARD` coding turns (Turn 2+) | `effort = "high", think = 16384` gives deep reasoning without runaway 30K-token stalls. |
-| `coding.large_task` | `TIER_3_DEEP` coding turns (Turn 2+) | Top effort (`max` or `xhigh`), `think = 24576`. |
-| `coding.watcher` | Between-turns cached Critic & Mentor forks | `effort = "low", think = 4096` keeps advisory checks under ~30s while reusing the warm KV prefix. |
-| `coding.signoff_small` / `medium` / `large` | Cold independent Sign-Off verifier | Uses both `think` (`4096`) and `turns` (`3` / `6` / `8`). On Qwen4, Sign-Off latency is driven by test rounds rather than thinking tokens—shorten `turns` to speed it up. |
+| `coding.large_task` | `TIER_3_DEEP` coding turns (Turn 2+) | `effort = "high", think = 24576`. Some models have their own value here. |
+| `coding.watchers` | Between-turns cached Critic & Mentor forks | `think = 4096` keeps these checks short. They run at the coder's own effort, whatever this row says, so that the engine can reuse the coder's conversation. |
 
-### Whole-Task Guardrails (`whole_task`)
+### Limits for a Whole Task (`limits`)
 
 ```toml
-[untested.whole_task]
-fresh_start_at  = 50000
-write_answer_at = 100000
+[untested.limits]
+fresh_start_at         = 50000
+mentor_after_thinking  = 50000
+justify_within_minutes = 60
+test_seconds           = 120
 ```
 
-- **`fresh_start_at` (`50,000`):** Once a coding task accumulates this many output tokens without finishing, Shockwave triggers a clean context relay (preserving settled facts and workspace state while dropping stale reasoning).
-- **`write_answer_at` (`100,000`):** Hard ceiling instructing the worker to stop exploring and write its best verified solution. Prevents runaway >200K-token loops where a model never writes a deliverable.
+- **`fresh_start_at`:** when the coder has thought this many tokens and there is still no answer file, it writes notes and starts again with a clean memory. Settled facts and files stay.
+- **`mentor_after_thinking`:** when the coder has thought this many tokens since the mentor last looked, the mentor looks again. After two new approaches in a row have failed, it ends the run.
+- **`justify_within_minutes`:** from this minute on, a run without a method it can justify is told to wrap up. The mentor has to say so twice in a row.
+- **`test_seconds`:** the longest time one of the coder's own tests may run.
 
 ---
 

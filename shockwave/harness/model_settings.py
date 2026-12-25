@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-model Shockwave settings loader, validator, and engine model detector (Ted 2026-12-22 05:34 EST).
+"""Per-model Shockwave settings loader, validator, and engine model detector (2026-12-22).
 
 Reads and validates `shockwave_models.toml` beside Shockwave:
   - Enforces required `[[notes]]` (added, trap, do, source) globally and per model section.
@@ -36,9 +36,6 @@ REQUIRED_CODING_STAGES = (
     "medium_task",
     "large_task",
     "watchers",
-    "signoff_small",
-    "signoff_medium",
-    "signoff_large",
 )
 _SETTINGS_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
 

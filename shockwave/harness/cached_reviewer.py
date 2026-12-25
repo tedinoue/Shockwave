@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prong 2 — Between-Turns Cached Full-Prefix Reviewer Fork (Shockwave v16).
 
-CONTENT-JUDGMENT-REVIEWED: only checks exact protocol sentinel 'PASS' and suppressed-tool/heading role-slip plumbing; never evaluates or scores LLM prose.
+CONTENT-JUDGMENT-REVIEWED: only checks the exact protocol words (the critic's PASS, the mentor's PROGRESS / STUCK) and suppressed-tool/heading role-slip plumbing; never evaluates or scores LLM prose.
 
 Fires strictly between worker turns (when Basalt slot_busy == False) with byte-identical
 `system` + `tools` + `enable_thinking=True` + `messages` prefix so Basalt reuses 99.9%+
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ REVIEWER_TAIL_PROMPT = (
     "high-signal feedback so their solution passes the hidden grader, which neither of you can see. "
     "Do not run commands, debug, write code, or copy worker headings (e.g. '## Competing Strategies'). "
     "The worker decides what to act on.\n\n"
-    "Audit ALL FOUR of the following against the conversation:\n"
+    "Audit ALL FIVE of the following against the conversation:\n"
     "1. **Test-suite / oracle provenance & metric fidelity:** Name any specific WRONG solution or shared assumption "
     "that would still pass every test the worker has run so far (shared misreading between code and self-built "
     "oracle/mocks). ALSO compare the worker's pass criterion word-for-word against the task instruction — flag "
@@ -39,7 +40,9 @@ REVIEWER_TAIL_PROMPT = (
     "or add hacks to satisfy an obvious arithmetic or syntax typo in an example — flag the conflict clearly).\n"
     "4. **Progress & scope discipline:** Flag if the worker is spinning its wheels — e.g., debugging its own "
     "overbuilt test harness, chasing a self-invented constraint not in the spec, or adding speculative "
-    "side-quests when all core spec requirements already pass.\n\n"
+    "side-quests when all core spec requirements already pass.\n"
+    "5. **Justification:** The worker must justify a method for you before testing it. Take the reason it gives for its current method and try to "
+    "break it: name the step with no argument, or a small input where the method fails. If it gives no reason, say so. Skip this for plain building.\n\n"
     "If all concrete spec requirements are verified by independent tests and no high-likelihood zero-score "
     "gap remains, reply with the single word PASS and nothing else.\n"
     "Never invent speculative side-quests or extra harnesses when core requirements already pass.\n\n"
@@ -52,19 +55,33 @@ REVIEWER_TAIL_PROMPT = (
     "facts and let the worker decide. Keep under 200 words. Do not praise."
 )
 
-# v15 Mentor (short prompt, maximum autonomy + explicit wrap-up silence rule to prevent side-quest loops).
+# The mentor judges progress and, when the worker is stuck, gives a new approach (2026-12-24). The caller counts the verdicts. The verdict and the idea are separate jobs: while only STUCK could carry an idea, the mentor wrote
+# "STUCK - but the very last probe cracked it" and would have ended a run six minutes before it was solved (replays of 12-24).
 MENTOR_TAIL_PROMPT = (
     "[MENTOR — DO NOT CALL TOOLS, DO NOT CONTINUE THE WORK]\n"
-    "For this one message you are not the worker. You are a mentor whose single purpose is to widen the worker's "
-    "thinking when genuinely stuck: a simpler method, a better representation/tool, or progress already made "
-    "without recognizing it.\n"
-    "Bring your own angle: do not repeat or endorse earlier peer-reviewer notes or ideas already considered.\n"
-    "The worker decides what to do.\n"
-    "Reply with the single word PASS and nothing else if the worker is already passing its core spec checks "
-    "and wrapping up, or if you have nothing high-leverage to add — never invent extra test harnesses, "
-    "exhaustive state models, or side-quests when the solution is already working.\n"
-    "Otherwise respond in 80 words or fewer."
+    "For this one message you are not the worker. You are their mentor. You have two separate jobs.\n"
+    "1. {judge}\n"
+    "2. Give them an idea if you have a good one. You may do that with either word; with STUCK you must, and it must differ in kind from "
+    "everything tried or suggested so far. Say why it should be right and how to test it quickly. No extra test harnesses and no side-quests.\n"
+    "Reply with one word first, PROGRESS or STUCK, then a colon and your idea in 80 words or fewer. If the work is going well or nearly done, "
+    "reply with the word PROGRESS alone: no summary and no praise."
 )
+MENTOR_JUDGE = (
+    "Judge the worker's last {turns} turns, not how far away the solution is.\n"
+    "PROGRESS: they came closer to a method they can justify. They have an argument why it is right for every allowed input and are building, testing or "
+    "repairing it; or they settled, with a reason, a step that argument needs; or the work is plain building and more of it works than before. "
+    "Unsolved is not stuck, even if you know a better way.\n"
+    "STUCK: they did not. They try one formula or variation after another without a reason why it should be right, even if one fits more cases than the "
+    "last; they collect facts that lead to no method; the same kind of idea failed again; they go round in circles, or think at length without running "
+    "anything; or they are settling for an answer their own tests show to be wrong."
+)
+MENTOR_JUDGE_LATE = (
+    "This run has taken more than {minutes} minutes. Judge one thing: does the worker have a method it has justified for every allowed input, and is it "
+    "building, testing or repairing that method?\n"
+    "PROGRESS: yes. This includes plain building work that is moving.\n"
+    "STUCK: no. The worker will then be told to hand over what it has."
+)
+MENTOR_SUGGESTED = "\nYou have already suggested the following. None of it counts as new:\n"
 
 
 @dataclass(frozen=True)
@@ -82,6 +99,20 @@ class ReviewerResult:
     finish_reason: str = ""
     raw_content: str = ""
     role_slip: bool = False
+    verdict: str = ""      # mentor only: "PROGRESS", "STUCK", or "" when the reply gives neither
+
+
+# The word must stand alone: end of line or punctuation after it. "PROGRESS is not accurate" (Qwen4, 12-24) is no verdict.
+_VERDICT_RE = re.compile(r"[\s*_#`]*(PROGRESS|STUCK)[*_`]*[ \t]*(?:[:.,;!—–-]+|\n|$)[\s*_`]*", re.I)
+
+
+def mentor_verdict(text: str) -> tuple[str, str]:
+    """(verdict, the rest of the reply). STUCK without an approach is no verdict: there would be nothing to try."""
+    m = _VERDICT_RE.match(text)
+    if not m:
+        return "", text.strip()
+    verdict, rest = m.group(1).upper(), text[m.end():].strip()
+    return ("", "") if verdict == "STUCK" and not rest else (verdict, rest)
 
 
 def _is_pass_only(text: str) -> bool:
@@ -118,13 +149,20 @@ def run_cached_reviewer(
     chat_fn: Any = None,
     role: str = "critic",
     reasoning_effort: str | None = None,
+    suggested: list[str] | None = None,
+    since_turns: int = 0,
+    reasoning_budget: int = 0,
+    late_minutes: int = 0,
 ) -> ReviewerResult:
     """Run one between-turns full-prefix reviewer call without mutating `messages` or dispatching tools.
 
     Passing `chat_fn` (e.g. `agent_mod._stream_chat`) guarantees a 100% byte-identical
     router route, headers, tools, and chat-template prefix for 99.9%+ Basalt KV reuse.
     """
-    tail = MENTOR_TAIL_PROMPT if role == "mentor" else REVIEWER_TAIL_PROMPT
+    judge = MENTOR_JUDGE_LATE.replace("{minutes}", str(late_minutes)) if late_minutes else MENTOR_JUDGE.replace("{turns}", str(since_turns or "few"))
+    tail = MENTOR_TAIL_PROMPT.replace("{judge}", judge) if role == "mentor" else REVIEWER_TAIL_PROMPT
+    if role == "mentor" and suggested:
+        tail += MENTOR_SUGGESTED + "\n".join(f"{i}. {t}" for i, t in enumerate(suggested, 1))
     fork_msgs = list(messages) + [{"role": "user", "content": tail}]
     t0 = time.monotonic()
     if chat_fn is not None:
@@ -134,6 +172,8 @@ def run_cached_reviewer(
             _r_kw["reasoning_effort"] = reasoning_effort
         if "temperature" in _c_sig:
             _r_kw["temperature"] = temperature
+        if reasoning_budget and "reasoning_budget_tokens" in _c_sig:
+            _r_kw["reasoning_budget_tokens"] = reasoning_budget
         res = chat_fn(
             base_url,
             model,
@@ -182,16 +222,18 @@ def run_cached_reviewer(
     ct = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
     ot = int(usage.get("completion_tokens") or 0)
     clean_text = text.strip()
-    # Non-gating teammate advisory (non-gating advisory): both Critic and Mentor may reply PASS
-    # (silent) when core requirements are verified; suppress obvious worker role-slips.
+    # The critic may reply PASS (silent) when the core requirements are verified; the mentor opens with its verdict. Obvious worker
+    # role-slips are suppressed. An empty or role-slipped reply is neither a PASS nor a verdict.
     role_slip = _is_role_slip(clean_text, tools_suppressed)
-    is_pass = (not role_slip) and _is_pass_only(clean_text)
-    if role_slip or is_pass:
-        advisory = ""
+    verdict, advisory = "", "" if role_slip else clean_text
+    if role == "mentor":
+        if not role_slip:
+            verdict, advisory = mentor_verdict(clean_text)
+        passed = verdict == "PROGRESS" and not advisory
     else:
-        advisory = clean_text
-    # Empty or role-slipped replies are NOT a verified PASS.
-    passed = is_pass
+        passed = (not role_slip) and _is_pass_only(clean_text)
+        if passed:
+            advisory = ""
 
     return ReviewerResult(
         triggered=True,
@@ -207,4 +249,5 @@ def run_cached_reviewer(
         finish_reason=finish_reason,
         raw_content=text[:600],
         role_slip=role_slip,
+        verdict=verdict,
     )

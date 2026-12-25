@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""tbench_shockwave_agent_v16.py — 4-Stage Human-Team Coding Agent (Shockwave v16.6).
+"""tbench_shockwave_agent_v16.py — Human-Team Coding Agent (Shockwave v16, 2026-12-21).
 
-CONTENT-JUDGMENT-REVIEWED: only checks protocol verdict sentinels (`AGREED`, `SPIKES_*`, `SIGN_OFF_PASS`,
-`PASS`), role-slip plumbing, and 2 MB degenerate-log transport caps; never parses/scores LLM prose.
+CONTENT-JUDGMENT-REVIEWED: only checks protocol verdict sentinels (`AGREED`, `SPIKES_*`, `PASS`), role-slip plumbing, and 2 MB degenerate-log transport caps; never parses/scores LLM prose.
 
-Implements the full 4-stage domain-general team architecture (`SPEC.md` v1.26):
+Implements the domain-general team architecture:
   - Stage 0:   Blind Worker `PROJECT_SPEC.md` + blind Partner `TEST_SPEC.md` (with Source & Assumption
                Ledger: `[VERIFIED]` / `[DERIVED]` / `[ASSUMED — UNVERIFIED]`) -> sequential Round 2+
                revisions -> Cold Critic 6-lens alignment -> explicit Final Wrap-Up Round (`max_rounds=4`).
@@ -13,9 +12,9 @@ Implements the full 4-stage domain-general team architecture (`SPEC.md` v1.26):
   - Stage 1:   Bounded execution loop with pinned Phase 0 Contract + append-only Settled-Facts Ledger
                preserved verbatim across `200K` relays, warm Critic/Mentor tactical coaching, per-event
                multi-root checkpoints (`/app`, `/task`, `/workspace`), and bounded Partner (`c <= 2`).
-  - Stage 2:   Cold Independent Partner Sign-Off (`role="signoff"`) executing the frozen `TEST_SPEC.md`
-               against the finished deliverable (`SIGN_OFF_PASS` -> ship immediately; `SIGN_OFF_FAIL` ->
-               targeted fix round).
+
+There is no final check by a model. The cold sign-off was removed on 2026-12-24: do not add one, or anything like it, unless
+its value is definitively proven.
 """
 from __future__ import annotations
 
@@ -60,6 +59,38 @@ DEFAULT_BASE_URL = os.environ.get("SHOCKWAVE_URL") or os.environ.get("SPARK_SHOC
 DEFAULT_MODEL = "qwen4-35b-a3b-auto"
 DEGENERATE_LOG_CAP = 2 * 1024 * 1024
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
+VERSION = "0.21.1"
+# The mentor stops a run that is spinning (2026-12-24). It gives the verdict, this file counts.
+MENTOR_TRIES = 2          # new approaches in a row that may fail
+NOTES_THINKING = 4096             # thinking tokens for the notes of a memory reset; without a limit the reply can be all thinking and no notes
+WRAP_UP_TURNS = 10        # turns the coder still has once it is told to wrap up
+WRAP_UP_WHY = {
+    "stuck": f"[WRAP UP] {MENTOR_TRIES} new approaches in a row have not solved this.",
+    "late": "[WRAP UP] This run has taken too long without a method you can justify.",
+}
+WRAP_UP_NOTE = (
+    " Stop looking for another one. Save the best answer you have, run one "
+    "quick check, and hand over now. If it is not right or not complete, say UNRESOLVED, name what fails, and say what you would try next. "
+    "Turns left: "
+)
+# Binding rules (2026-12-24), each against a failure found in the runs of 12-23. The coder gets
+# them outside the fast lane only: small jobs must not slow down. In the task message, because this model ignored the same words in the system prompt.
+CODER_RULES = (
+    '[WORKING RULES - THESE BIND ALL WORK ON THIS TASK, INCLUDING WHAT IS ALREADY WRITTEN]\n'
+    '- ' + _p0.METHOD_RULE + ' Write the justification in your reply, where the critic reads it: why the method is right for every input the task allows.\n'
+    "- The spec's requirements, including time targets, are binding. Later notes and advice do not override them. If the task states how large the input can be but gives no time target, finish within 5 seconds at that size: time the final solution there, on the worst shapes you can think of. If the task states no input size, do not invent one; keep the simplest correct solution.\n"
+    '- If choosing between alternative solutions, choose the most efficient one that satisfies the spec. Efficient means how its time grows with input size.\n'
+    '- Resolve every critic warning before you finish: fix it, or show the output of a test proving it does not apply. If you can do neither, hand over as UNRESOLVED and say why.\n'
+    '- Do not limit the inputs, or any value inside your method, unless the spec allows it or you have tested past the limit.'
+)
+EMPTY_HANDOVER_NOTE = (
+    "Your last reply was empty: no answer and no tool call. If the work is not finished, continue with a tool call. "
+    "If it is finished, summarize what you changed."
+)
+NO_CHANGE_NOTE = (
+    "You ended the work, but no file under /app, /task or /workspace has changed since you started. If the work is not finished, "
+    "continue now. If nothing there should change, say so and why."
+)
 
 V16_SYSTEM_PROMPT = (
     "You are the Lead Engineer executing STAGE 1 (Implementation) inside a Linux container.\n"
@@ -80,8 +111,8 @@ V16_SYSTEM_PROMPT = (
     "- For files longer than ~150 lines, write in modular chunks (`cat >` then `cat >>`) so no tool call hits "
     "output-token truncation.\n"
     "- Do NOT invent speculative side-quests outside the agreed contract. Once your implementation passes "
-    "your checks against `TEST_SPEC.md`, stop calling tools and summarize your changes — Stage 2 Cold "
-    "Independent Sign-Off will automatically verify the deliverable against `TEST_SPEC.md`."
+    "your checks against `TEST_SPEC.md`, stop calling tools and summarize your changes. "
+    "Nobody checks the work after you, so run every acceptance check in `TEST_SPEC.md` yourself first."
 )
 
 V16_FAST_SYSTEM_PROMPT = (
@@ -98,7 +129,7 @@ V16_FAST_SYSTEM_PROMPT = (
     "in an example — implement the mathematically/spec-correct behavior and note the example conflict clearly.\n"
     "- Keep the implementation simple, clean, and idiomatic — do NOT build elaborate unnecessary frameworks.\n"
     "- Run a thorough local test script covering normal + boundary cases, then STOP calling tools "
-    "and summarize your solution — a Cold Independent Verifier will automatically check your deliverable."
+    "and summarize your solution. Nobody checks the work after you."
 )
 
 V16_TOOLS: list[dict[str, Any]] = [
@@ -218,6 +249,38 @@ async def _save_ckpt(
             f.write(f"turn {turn} {label}: {exc}\n")
 
 
+# Every file under the project folders with its size, caches left out. Prints nothing and fails when there is no project folder.
+_FILE_LIST = (
+    "d=''; for r in /app /task /workspace; do [ -d $r ] && d=\"$d $r\"; done; [ -n \"$d\" ] && "
+    "find $d \\( -name .git -o -name __pycache__ -o -name .pytest_cache -o -name node_modules \\) -prune -o ! -type d"
+)
+
+
+async def _mark_start(environment: Any) -> None:
+    """Leave a list of the project's files and a time stamp in the container, so a hand-over that changed nothing can be seen."""
+    try:
+        await environment.exec(
+            f"rm -f /tmp/.shockwave_start; {{ {_FILE_LIST} -printf '%p %s\\n'; }} > /tmp/.shockwave_files && sort -o /tmp/.shockwave_files "
+            "/tmp/.shockwave_files && touch /tmp/.shockwave_start && sleep 0.02", timeout_sec=60)
+    except Exception:
+        pass            # no stamp: _nothing_changed() then answers False
+
+
+async def _nothing_changed(environment: Any) -> bool:
+    """True only when the check ran and every file is there as before: none new, gone, of another size or written since. Folders are
+    not compared, because running Python adds a cache folder. Any doubt counts as a change."""
+    cmd = (
+        "[ -e /tmp/.shockwave_start ] || exit 0; "
+        f"{{ {_FILE_LIST} -printf '%p %s\\n'; }} > /tmp/.shockwave_files_now && sort /tmp/.shockwave_files_now | cmp -s - /tmp/.shockwave_files && "
+        f"{{ {_FILE_LIST} -newer /tmp/.shockwave_start -print; }} > /tmp/.shockwave_newer && [ ! -s /tmp/.shockwave_newer ] && echo NOTHING_CHANGED"
+    )
+    try:
+        ex = await environment.exec(cmd, timeout_sec=60)
+    except Exception:
+        return False
+    return ex.return_code == 0 and (ex.stdout or "").split() == ["NOTHING_CHANGED"]
+
+
 def _annotate_truncated_heredoc(combined: str, ans_tokens: int) -> str:
     low = combined.lower()
     if "delimited by end-of-file" in low or (ans_tokens >= 3400 and ("here-document" in low or "unexpected eof" in low)):
@@ -252,6 +315,10 @@ def _default_should_invoke_critic(
         return False, "", err
 
 
+def _minutes_since(t0: float) -> float:
+    return (time.monotonic() - t0) / 60
+
+
 async def run_v16_pipeline(
     *,
     instruction: str,
@@ -272,14 +339,13 @@ async def run_v16_pipeline(
     phase0_max_revise: int = 3,
     phase0_max_tokens: int = 16384,
     spike_max_turns: int = 6,
-    max_signoff_rounds: int = 2,
-    signoff_max_turns: int = 12,
     fast_fail_infeasible: bool = False,
     relay_trigger_tokens: int = 200_000,
     model_profile: _ms.ModelProfile | None = None,
     max_context_tokens: int | None = None,
 ) -> dict[str, Any]:
-    """Core testable 4-stage pipeline with automatic 3-tier scaling + dynamic upward escalation."""
+    """Core testable pipeline with automatic 3-tier scaling + dynamic upward escalation."""
+    run_t0 = time.monotonic()
     logs_dir.mkdir(parents=True, exist_ok=True)
     trace_path = logs_dir / "shockwave_trace.json"
 
@@ -291,13 +357,11 @@ async def run_v16_pipeline(
     initial_tier = "TIER_3_DEEP"
     periodic_watchers = True
     escalate_turn_threshold = 0
-    escalate_signoff_fails = 0
     spikes_conditional = False
     escalation_events: list[dict[str, Any]] = []
     phase0_res: _p0.Phase0Result | None = None
     spike_res: _p0.Stage0_5SpikeResult | None = None
     pinned_ledger_entries: list[str] = []
-    signoff_history: list[dict[str, Any]] = []
     relay_events: list[dict[str, Any]] = []
     sb_events: list[dict[str, Any]] = []
     trace: list[dict[str, Any]] = []
@@ -314,7 +378,7 @@ async def run_v16_pipeline(
 
     def _flush_trace(extra: dict[str, Any] | None = None) -> None:
         payload: dict[str, Any] = {
-            "version": "0.16.6-hardened",
+            "version": VERSION,
             "model": model,
             "model_settings": active_profile.to_record(),
             "max_context_tokens": live_max_ctx,
@@ -359,7 +423,6 @@ async def run_v16_pipeline(
                 if spike_res is not None
                 else None
             ),
-            "signoff_history": signoff_history,
             "relay_events": relay_events,
             "steps": trace,
         }
@@ -410,13 +473,10 @@ async def run_v16_pipeline(
         spikes_conditional = plan.spikes_conditional
         spike_max_turns = plan.spike_max_turns
         periodic_watchers = plan.periodic_watchers
-        max_signoff_rounds = plan.max_signoff_rounds
-        signoff_max_turns = plan.signoff_max_turns
         escalate_turn_threshold = plan.escalate_turn_threshold
-        escalate_signoff_fails = plan.escalate_signoff_fails
         _flush_trace()
 
-        # --- TIER_0_DIRECT: Non-coding pass-through (zero tools, zero Stage 0/Sign-Off) ---
+        # --- TIER_0_DIRECT: Non-coding pass-through (zero tools, zero Stage 0) ---
         if active_tier == "TIER_0_DIRECT":
             d_msgs = [{"role": "user", "content": instruction}]
             _d_sig = inspect.signature(chat_fn).parameters
@@ -475,11 +535,10 @@ async def run_v16_pipeline(
                 "escalations": [],
                 "phase0": None,
                 "spikes": None,
-                "signoff_history": [],
                 "direct_answer": direct_ans,
                 "final_content": direct_ans,
-                "verified": True,
-                "unverified_reason": "",
+                "finished": bool(direct_ans) and d_res.get("finish_reason") == "stop",
+                "stopped_reason": "empty_reply" if not direct_ans else ("" if d_res.get("finish_reason") == "stop" else "reply_cut_off"),
                 "watchers_fired": 0,
                 "watcher_errors": [],
                 "stage_counts": {
@@ -564,10 +623,9 @@ async def run_v16_pipeline(
                     "escalations": escalation_events,
                     "phase0": phase0_res,
                     "spikes": spike_res,
-                    "signoff_history": signoff_history,
                     "final_content": spike_res.settled_facts,
-                    "verified": False,
-                    "unverified_reason": "stage0_5_infeasible",
+                    "finished": False,
+                    "stopped_reason": "stage0_5_infeasible",
                     "watchers_fired": 0,
                     "watcher_errors": [],
                     "stage_counts": {
@@ -579,17 +637,13 @@ async def run_v16_pipeline(
                 }
 
     # --- STAGE 1: Pinned Contract + Bounded Execution Loop ---
-    resumed_test_spec = ""
     if resume_msgs:
         ckpt_obj = json.loads(Path(resume_msgs).read_text())
         messages: list[dict[str, Any]] = list(ckpt_obj["messages"] if isinstance(ckpt_obj, dict) else ckpt_obj)
         if messages and messages[0].get("role") == "system":
             messages[0] = {"role": "system", "content": V16_SYSTEM_PROMPT}
-        # Bug 4 fix: reload frozen TEST_SPEC.md and settled_facts.md from container on resume
+        # Bug 4 fix: reload settled_facts.md from the container on resume
         try:
-            ex_ts = await environment.exec("cat /tmp/TEST_SPEC.md 2>/dev/null || true", timeout_sec=15)
-            if (ex_ts.stdout or "").strip():
-                resumed_test_spec = ex_ts.stdout.strip()
             ex_sf = await environment.exec("cat /tmp/settled_facts.md 2>/dev/null || true", timeout_sec=15)
             if (ex_sf.stdout or "").strip():
                 pinned_ledger_entries.append(ex_sf.stdout.strip())
@@ -601,7 +655,7 @@ async def run_v16_pipeline(
                 "content": (
                     f"[SYSTEM NOTE: Resumed from Turn {ckpt_obj.get('turn', '?') if isinstance(ckpt_obj, dict) else '?'} "
                     "checkpoint on v16 harness. Continue cleanly against the agreed spec and conclude when ready "
-                    "for Stage 2 Cold Independent Sign-Off.]"
+                    "to hand over.]"
                 ),
             }
         )
@@ -610,7 +664,7 @@ async def run_v16_pipeline(
             "\n\n---\n"
             "FAST-TRACK EXECUTION (`TIER_1_FAST`): Inspect the workspace file(s), list your 4-6 key invariants "
             "& edge cases, implement cleanly, run a local self-test covering normal + boundary cases, and stop "
-            "calling tools when ready for Cold Adversarial Verification."
+            "calling tools when the work is done."
         )
         messages = [
             {"role": "system", "content": V16_FAST_SYSTEM_PROMPT},
@@ -627,11 +681,11 @@ async def run_v16_pipeline(
             "STAGE 1 EXECUTION BEGINS NOW. Your agreed `PROJECT_SPEC.md`, independent `TEST_SPEC.md`, "
             "and verified `SETTLED_FACTS.md` are pinned above and saved under `/tmp/`. "
             "Implement the solution cleanly, verify against the exact strict metrics in `TEST_SPEC.md`, "
-            "and stop calling tools when ready for Stage 2 Cold Independent Sign-Off."
+            "and stop calling tools when the work is done."
         )
         messages = [
             {"role": "system", "content": V16_SYSTEM_PROMPT},
-            {"role": "user", "content": instruction + contract_block + stage1_directive},
+            {"role": "user", "content": instruction + contract_block + stage1_directive + "\n\n" + CODER_RULES},
         ]
 
     partner_mgr = _pr.PartnerManager(
@@ -645,17 +699,17 @@ async def run_v16_pipeline(
         max_total_spawns=4,
     )
 
+    await _mark_start(environment)
     relay_epoch = 0
     last_prompt_tokens = 0
     relay_cfg = _RelayCompactionConfig(trigger_tokens=eff_relay_trigger, keep_recent_exchanges=3)
     high_think_streak = 0
     throttle_turns_left = 0
     length_recoveries = 0
-    signoff_attempts = 0
-    signoff_fails = 0
-    signoff_cnv_retries = 0
-    verified = False
-    unverified_reason = "no_signoff_run"
+    empty_handovers = 0               # in a row
+    asked_no_change = False
+    finished = False                  # True only when the coder itself ended the work
+    stopped_reason = "turn_limit"     # "" when finished
     final_content = ""
     watcher_errors: list[dict[str, Any]] = []
     relay_errors = 0
@@ -667,7 +721,13 @@ async def run_v16_pipeline(
     last_mentor_step = -999
     cumulative_worker_think_tokens = 0
     fresh_start_triggered = False
-    write_answer_triggered = False
+    mentor_ideas: list[str] = []      # every approach it has suggested: a fresh start or a relay wipes them from the conversation
+    stuck_in_a_row = 0
+    think_at_last_mentor = 0
+    wrapped_up_at = 0                 # the turn the coder was told to wrap up; 0 = never
+    wrap_up_why = ""                  # "stuck" or "late"
+    asked_late = False
+    last_turn = max_turns
 
     def _current_pinned_ledger() -> str:
         return "\n\n---\n\n".join(pinned_ledger_entries)
@@ -680,24 +740,18 @@ async def run_v16_pipeline(
             pinned_ledger_entries.append(snippet)
 
     async def _escalate_tier(target_tier: str, trigger: str, cur_turn: int) -> None:
-        nonlocal active_tier, periodic_watchers, max_signoff_rounds, signoff_max_turns
-        nonlocal escalate_turn_threshold, escalate_signoff_fails, last_review_step, signoff_fails
+        nonlocal active_tier, periodic_watchers, escalate_turn_threshold, last_review_step, last_mentor_step, think_at_last_mentor
         prev_tier = active_tier
         if prev_tier == target_tier:
             return
         active_tier = target_tier
         periodic_watchers = True
-        signoff_fails = 0
-        if target_tier == "TIER_2_STANDARD":
-            max_signoff_rounds = max(max_signoff_rounds, signoff_attempts + 2)
-            signoff_max_turns = max(signoff_max_turns, 8)
-            escalate_turn_threshold = 0
-            escalate_signoff_fails = 2
-        elif target_tier == "TIER_3_DEEP":
-            max_signoff_rounds = max(max_signoff_rounds, signoff_attempts + 1)
-            signoff_max_turns = max(signoff_max_turns, 12)
-            escalate_turn_threshold = 0
-            escalate_signoff_fails = 0
+        escalate_turn_threshold = 0
+        if prev_tier == "TIER_1_FAST":                      # the critic speaks now; the mentor starts from here, not from what the fast lane thought
+            last_mentor_step, think_at_last_mentor = cur_turn, cumulative_worker_think_tokens
+        if CODER_RULES not in messages[1]["content"]:       # leaving the fast lane: in the task message, which a relay keeps, and here
+            messages[1]["content"] += "\n\n" + CODER_RULES
+            messages.append({"role": "user", "content": CODER_RULES})
 
         esc_rec = {"turn": cur_turn, "from_tier": prev_tier, "to_tier": target_tier, "trigger": trigger}
         escalation_events.append(esc_rec)
@@ -755,11 +809,36 @@ async def run_v16_pipeline(
         messages.append({"role": "user", "content": esc_note})
         _flush_trace()
 
+    async def _ask_notes(cur_turn: int, reason: str, effort: str) -> str:
+        """The notes a memory reset depends on, asked for twice. "" = there are none, so the caller keeps the memory (review of 2026-12-24, point 1:
+        one of 8 resets came back without notes and wiped everything)."""
+        nonlocal relay_errors
+        ask = list(messages) + [{"role": "user", "content": "[DO NOT CALL TOOLS — WRITE MARKDOWN ONLY]\n" + _RELAY_NOTEBOOK_PROMPT}]
+        sig = inspect.signature(chat_fn).parameters
+        kw = {k: v for k, v in {"reasoning_effort": effort, "reasoning_budget_tokens": NOTES_THINKING}.items() if k in sig}
+        for _ in range(2):
+            try:
+                text = ((await asyncio.to_thread(chat_fn, base_url, model, ask, V16_TOOLS, "auto", 8192, **kw)).get("content") or "").strip()
+                why = "empty notes"
+            except Exception as exc:
+                text, why = "", str(exc)
+            if text:
+                return text
+            relay_errors += 1
+            err_ev = {"turn": cur_turn, "role": "relay_notebook", "reason": reason, "error": why}
+            watcher_errors.append(err_ev)
+            with (logs_dir / "second_brain_events.jsonl").open("a") as f:
+                f.write(json.dumps(err_ev) + "\n")
+        return ""
+
     for turn in range(1, max_turns + 1):
-        # --- Whole-task worker thinking limits (from shockwave_models.toml: fresh_start_at / write_answer_at) ---
+        if turn > last_turn:
+            break
+        # --- Whole-task worker thinking limit (from shockwave_models.toml: fresh_start_at) ---
         _lim_plan = _tt.tier_plan_for(active_tier, model_profile=active_profile)
         if (
             not fresh_start_triggered
+            and not wrapped_up_at
             and _lim_plan.fresh_start_at > 0
             and cumulative_worker_think_tokens >= _lim_plan.fresh_start_at
             and turn < max_turns - 1
@@ -772,16 +851,8 @@ async def run_v16_pipeline(
                 has_deliverable = False
             if not has_deliverable:
                 fresh_start_triggered = True
-                nb_msgs_fs = list(messages) + [
-                    {"role": "user", "content": "[DO NOT CALL TOOLS — WRITE MARKDOWN ONLY]\n" + _RELAY_NOTEBOOK_PROMPT}
-                ]
-                nb_text_fs = ""
-                try:
-                    _nb_kw_fs = {"reasoning_effort": _lim_plan.phase0_effort or "low"} if "reasoning_effort" in inspect.signature(chat_fn).parameters else {}
-                    nb_res_fs = await asyncio.to_thread(chat_fn, base_url, model, nb_msgs_fs, V16_TOOLS, "auto", 8192, **_nb_kw_fs)
-                    nb_text_fs = (nb_res_fs.get("content") or "").strip()
-                except Exception:
-                    nb_text_fs = ""
+                nb_text_fs = await _ask_notes(turn, "think_budget_fresh_start", _lim_plan.phase0_effort or "low")
+            if not has_deliverable and nb_text_fs:      # no notes: the memory stays
                 await _write_container_text(environment, "/tmp/shockwave_notebook.md", nb_text_fs)
                 messages, rep_fs = _apply_relay_compaction(
                     messages,
@@ -814,28 +885,10 @@ async def run_v16_pipeline(
                         ),
                     }
                 )
-        if (
-            not write_answer_triggered
-            and _lim_plan.write_answer_at > 0
-            and cumulative_worker_think_tokens >= _lim_plan.write_answer_at
-            and turn < max_turns
-        ):
-            write_answer_triggered = True
-            messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        f"[WHOLE-TASK THINKING BUDGET REACHED ({cumulative_worker_think_tokens:,} >= {_lim_plan.write_answer_at:,} tokens)] "
-                        "Stop exploring new theories. Write your best complete deliverable to disk NOW, run one quick verification "
-                        "test, and stop calling tools cleanly."
-                    ),
-                }
-            )
-
         # --- 200K Relay Seam (preserving pinned contract in messages[1] + settled facts ledger) ---
         if _should_relay(last_prompt_tokens, config=relay_cfg) and turn < max_turns:
             post_relay_adv = ""
-            if turn - last_review_step >= 3:
+            if turn - last_review_step >= 3 and not wrapped_up_at:
                 last_review_step = turn
                 try:
                     pr_reason = f"pre_relay:epoch={relay_epoch + 1}"
@@ -878,56 +931,47 @@ async def run_v16_pipeline(
                     with (logs_dir / "second_brain_events.jsonl").open("a") as f:
                         f.write(json.dumps(err_ev) + "\n")
 
-            nb_msgs = list(messages) + [
-                {"role": "user", "content": "[DO NOT CALL TOOLS — WRITE MARKDOWN ONLY]\n" + _RELAY_NOTEBOOK_PROMPT}
-            ]
-            nb_text = ""
-            try:
-                _nb_eff = _tt.tier_plan_for(active_tier, model_profile=active_profile).effort or "high"
-                _nb_kw = {"reasoning_effort": _nb_eff} if "reasoning_effort" in inspect.signature(chat_fn).parameters else {}
-                nb_res = await asyncio.to_thread(chat_fn, base_url, model, nb_msgs, V16_TOOLS, "auto", 8192, **_nb_kw)
-                nb_text = (nb_res.get("content") or "").strip()
-            except Exception as exc:
-                nb_text = ""
-                relay_errors += 1
-                err_ev = {"turn": turn, "role": "relay_notebook", "reason": "token_seam", "error": str(exc)}
-                watcher_errors.append(err_ev)
-                with (logs_dir / "second_brain_events.jsonl").open("a") as f:
-                    f.write(json.dumps(err_ev) + "\n")
-            await _write_container_text(environment, "/tmp/shockwave_notebook.md", nb_text)
-            messages, rep = _apply_relay_compaction(
-                messages,
-                nb_text,
-                last_prompt_tokens=last_prompt_tokens,
-                epoch=relay_epoch,
-                reason="token_seam",
-                notebook_path="/tmp/shockwave_notebook.md",
-                pinned_ledger=_current_pinned_ledger(),
-                config=relay_cfg,
-            )
-            relay_epoch = rep.epoch
-            last_prompt_tokens = rep.est_tokens_after
-            if post_relay_adv:
-                messages.append({"role": "user", "content": "[PEER REVIEWER — POST-RELAY CHECK]\n" + post_relay_adv})
-            relay_events.append(
-                {
-                    "turn": turn,
-                    "epoch": rep.epoch,
-                    "reason": rep.reason,
-                    "prompt_tokens_before": rep.prompt_tokens_before,
-                    "est_tokens_before": rep.est_tokens_before,
-                    "est_tokens_after": rep.est_tokens_after,
-                    "messages_before": rep.messages_before,
-                    "messages_after": rep.messages_after,
-                    "exchanges_kept": rep.exchanges_kept,
-                    "notebook_chars": rep.notebook_chars,
-                }
-            )
-            if active_tier == "TIER_2_STANDARD":
-                await _escalate_tier("TIER_3_DEEP", f"relay_epoch_{rep.epoch}", turn)
+            nb_text = await _ask_notes(turn, "token_seam", _tt.tier_plan_for(active_tier, model_profile=active_profile).effort or "high")
+            if not nb_text:      # no notes: the memory stays, and the next turn asks again
+                if post_relay_adv:
+                    messages.append({"role": "user", "content": "[PEER REVIEWER — STRATEGIC CHECK]\n" + post_relay_adv})
+            else:
+                await _write_container_text(environment, "/tmp/shockwave_notebook.md", nb_text)
+                messages, rep = _apply_relay_compaction(
+                    messages,
+                    nb_text,
+                    last_prompt_tokens=last_prompt_tokens,
+                    epoch=relay_epoch,
+                    reason="token_seam",
+                    notebook_path="/tmp/shockwave_notebook.md",
+                    pinned_ledger=_current_pinned_ledger(),
+                    config=relay_cfg,
+                )
+                relay_epoch = rep.epoch
+                last_prompt_tokens = rep.est_tokens_after
+                if post_relay_adv:
+                    messages.append({"role": "user", "content": "[PEER REVIEWER — POST-RELAY CHECK]\n" + post_relay_adv})
+                relay_events.append(
+                    {
+                        "turn": turn,
+                        "epoch": rep.epoch,
+                        "reason": rep.reason,
+                        "prompt_tokens_before": rep.prompt_tokens_before,
+                        "est_tokens_before": rep.est_tokens_before,
+                        "est_tokens_after": rep.est_tokens_after,
+                        "messages_before": rep.messages_before,
+                        "messages_after": rep.messages_after,
+                        "exchanges_kept": rep.exchanges_kept,
+                        "notebook_chars": rep.notebook_chars,
+                    }
+                )
+                if wrapped_up_at:           # the relay wiped the note, and nothing may send the coder back to work
+                    messages.append({"role": "user", "content": WRAP_UP_WHY[wrap_up_why] + WRAP_UP_NOTE + str(last_turn - turn + 1)})
+                elif active_tier == "TIER_2_STANDARD":
+                    await _escalate_tier("TIER_3_DEEP", f"relay_epoch_{rep.epoch}", turn)
 
-        is_last = turn == max_turns
-        turns_left = max_turns - turn
+        is_last = turn == last_turn
+        turns_left = last_turn - turn
         if is_last and turn > 1:
             messages.append(
                 {
@@ -996,6 +1040,7 @@ async def run_v16_pipeline(
                 if attempt < 2:
                     await asyncio.sleep(2.0 * (attempt + 1))
         if res is None:
+            await partner_mgr.cancel_all()      # or a background partner goes on using the engine beside the next task
             raise RuntimeError(f"LLM call failed after 3 attempts on turn {turn}: {last_err}")
 
         usage = res.get("usage") or {}
@@ -1022,7 +1067,7 @@ async def run_v16_pipeline(
             "tool_calls": [],
         }
 
-        # --- Worker concluded (no tool calls) -> STAGE 2 COLD INDEPENDENT PARTNER SIGN-OFF ---
+        # --- Worker concluded (no tool calls): hand-over ---
         if not res.get("tool_calls"):
             final_content = (res.get("content") or "").strip()
             if res.get("finish_reason") == "length" and length_recoveries < 2 and not is_last:
@@ -1049,135 +1094,33 @@ async def run_v16_pipeline(
                 messages.append({"role": "user", "content": p_rep + "\n\nReview this partner report before concluding."})
                 continue
 
-            if signoff_attempts < max_signoff_rounds and not is_last and (turn >= 2 or len(trace) > 0 or bool(final_content)):
-                signoff_attempts += 1
-                await _save_ckpt(environment, logs_dir, f"signoff{signoff_attempts}", turn, model, instruction, messages)
-                if active_tier == "TIER_1_FAST" and phase0_res is None and not resumed_test_spec:
-                    signoff_goal = (
-                        f"FAST-TRACK COLD DIFFERENTIAL VERIFICATION (Attempt {signoff_attempts}/{max_signoff_rounds}).\n\n"
-                        "You are blind to the implementing engineer's thinking. Inspect the deliverable file(s) "
-                        "read-only inside `/tmp/partner_signoff_...`. Instead of hand-guessing expected outputs:\n"
-                        "1. Write a slow, obviously correct reference implementation directly from the prose specification "
-                        "and universal math/domain definitions (or check output properties if no slow reference is possible).\n"
-                        "2. Compare the deliverable against your reference across many small, normal, and boundary inputs "
-                        "(empty/zero, negative, duplicates, ties, extreme scales, immutability), and check prompt examples.\n"
-                        "3. Follow the truth hierarchy: if a prompt example has an obvious arithmetic or syntax typo that "
-                        "contradicts the prose spec / mathematical definition, do NOT fail a spec-correct deliverable — "
-                        "note the example conflict clearly in your evidence.\n"
-                        "4. Clean up any temp processes and call `submit_verdict(verdict, evidence)` with `PASS`, `FAIL` "
-                        "(include exact smallest failing input, actual vs expected), or `COULD_NOT_VERIFY` (if your own "
-                        "test script/environment failed)."
-                    )
-                else:
-                    test_spec_txt = (
-                        phase0_res.test_spec
-                        if phase0_res is not None
-                        else (resumed_test_spec or "(No Phase 0 TEST_SPEC; derive strict acceptance checks directly from the task instruction.)")
-                    )
-                    facts_txt = _current_pinned_ledger()
-                    raw_summary = (res.get("content") or "").strip()
-                    if len(raw_summary) > 2500:
-                        summary_excerpt = raw_summary[:2500].rstrip() + f"\n...[omitted {len(raw_summary) - 2500:,} chars]"
-                    else:
-                        summary_excerpt = raw_summary
-                    signoff_goal = (
-                        f"STAGE 2 COLD INDEPENDENT SIGN-OFF (Attempt {signoff_attempts}/{max_signoff_rounds}).\n\n"
-                        f"## FROZEN TEST_SPEC.md (execute every required acceptance check independently)\n{test_spec_txt}\n\n"
-                        f"## SETTLED FACTS / PRIOR PARTNER NOTES (treat partner claims as hypotheses until checked)\n{facts_txt or '(none)'}\n\n"
-                        f"## ENGINEER'S CLAIMED SUMMARY (verify independently — do NOT trust unverified claims)\n"
-                        f"{summary_excerpt}\n\n"
-                        "Execute the acceptance suite inside `/tmp/partner_signoff_...`, measure the EXACT strict "
-                        "metrics, clean up temporary test processes, and call `submit_verdict(verdict, evidence)` "
-                        "with `PASS`, `FAIL`, or `COULD_NOT_VERIFY`."
-                    )
-                so_rec = None
-                so_verdict = ""
-                so_passed = False
-                so_effort = _t_plan.signoff_effort or "low"
-                so_budget = _t_plan.signoff_reasoning_budget or 8192
-                for _cnv_try in range(2):
-                    pid_suffix = f"signoff_{signoff_attempts}" if _cnv_try == 0 else f"signoff_{signoff_attempts}_retry{_cnv_try}"
-                    so_rec = await _pr.run_partner_subtask(
-                        partner_id=pid_suffix,
-                        role="signoff",
-                        goal=signoff_goal,
-                        instruction=instruction,
-                        environment=environment,
-                        base_url=base_url,
-                        model=model,
-                        chat_fn=chat_fn,
-                        logs_dir=logs_dir,
-                        max_turns=signoff_max_turns,
-                        background=False,
-                        reasoning_effort=so_effort,
-                        reasoning_budget_tokens=so_budget,
-                        test_seconds=_t_plan.test_seconds,
-                        test_seconds_with_reason=_t_plan.test_seconds_with_reason,
-                    )
-                    total_in += so_rec.total_in
-                    total_out += so_rec.total_out
-                    total_cache += so_rec.total_cache
-                    so_verdict = (so_rec.verdict or "").upper()
-                    if so_rec.status != "done":
-                        so_verdict = "COULD_NOT_VERIFY"
-                    elif not so_verdict:
-                        # Fail-closed: when submit_verdict tool was not called, fail-closed as COULD_NOT_VERIFY
-                        # rather than scanning prose (only plain-text legacy sentinels without tools remain).
-                        so_verdict = "COULD_NOT_VERIFY"
-                    so_passed = (so_rec.status == "done") and (so_verdict == "PASS")
-                    so_entry = {
-                        "attempt": signoff_attempts,
-                        "retry": _cnv_try,
-                        "turn": turn,
-                        "tier": active_tier,
-                        "status": so_rec.status,
-                        "verdict": so_verdict,
-                        "passed": so_passed,
-                        "turns_used": so_rec.turns_used,
-                        "wall_s": round((so_rec.finished_at or time.time()) - so_rec.started_at, 2),
-                        "report_preview": (so_rec.report or "")[:400],
-                    }
-                    signoff_history.append(so_entry)
-                    step_rec["stage2_signoff"] = so_entry
-                    if so_verdict != "COULD_NOT_VERIFY":
-                        break
-                    signoff_cnv_retries += 1
+            # An empty hand-over is not an answer, and a hand-over that changed nothing must say so. Each is asked once or twice, by code.
+            if (not final_content or final_content.startswith("<tool_call>")) and not is_last:      # the tag: a tool call that leaked into the text
+                empty_handovers += 1
+                step_rec["empty_handover"] = empty_handovers
+                if empty_handovers <= 2:
+                    trace.append(step_rec)
+                    _flush_trace()
+                    messages.append({"role": "user", "content": EMPTY_HANDOVER_NOTE})
+                    continue
+                stopped_reason = "empty_reply"
+            elif not is_last and not resume_msgs and not asked_no_change and await _nothing_changed(environment):
+                asked_no_change = True
+                step_rec["no_change_asked"] = True
                 trace.append(step_rec)
                 _flush_trace()
-
-                if so_passed:
-                    verified = True
-                    unverified_reason = ""
-                    break
-                if so_verdict == "COULD_NOT_VERIFY":
-                    verified = False
-                    unverified_reason = "signoff_could_not_verify"
-                    break
-                signoff_fails += 1
-                verified = False
-                unverified_reason = f"signoff_failed_{signoff_fails}x"
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            f"[STAGE 2 COLD INDEPENDENT SIGN-OFF — FAILED (Attempt {signoff_attempts}/{max_signoff_rounds})]\n\n"
-                            f"{_pr._format_partner_report(so_rec)}\n\n"
-                            "Fix ONLY the failing acceptance items above (root cause, no weakened proxies, no "
-                            "unrelated refactoring), verify directly, and stop calling tools when ready for final sign-off."
-                        ),
-                    }
-                )
-                if active_tier == "TIER_1_FAST" and escalate_signoff_fails > 0 and signoff_fails >= escalate_signoff_fails:
-                    await _escalate_tier("TIER_2_STANDARD", f"signoff_failed_{signoff_fails}x", turn)
-                elif active_tier == "TIER_2_STANDARD" and escalate_signoff_fails > 0 and signoff_fails >= escalate_signoff_fails:
-                    await _escalate_tier("TIER_3_DEEP", f"signoff_failed_{signoff_fails}x", turn)
+                messages.append({"role": "user", "content": NO_CHANGE_NOTE})
                 continue
-
+            else:
+                finished = res.get("finish_reason") == "stop" and not is_last
+                stopped_reason = "" if finished else ("turn_limit" if is_last else "reply_cut_off")
+                await _save_ckpt(environment, logs_dir, "handover", turn, model, instruction, messages)
             trace.append(step_rec)
             _flush_trace()
             break
 
         # --- Execute Tool Calls ---
+        empty_handovers = 0
         rc_tokens = int((usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
         cumulative_worker_think_tokens += rc_tokens
         if rc_tokens >= 26000 or len(res.get("reasoning_content") or "") >= 100000:
@@ -1204,7 +1147,7 @@ async def run_v16_pipeline(
                 cmd = str(args.get("command") or "")
                 long_reason = str(args.get("long_timeout_reason") or "").strip()
                 max_t = _t_plan.test_seconds_with_reason if long_reason else _t_plan.test_seconds
-                t_sec = min(max_t, max(5, int(args.get("timeout_sec") or _t_plan.test_seconds)))
+                t_sec = min(max_t, max(5, _pr.whole_number(args.get("timeout_sec"), _t_plan.test_seconds)))
                 try:
                     ex = await environment.exec(cmd, timeout_sec=t_sec)
                     rc = ex.return_code
@@ -1219,8 +1162,7 @@ async def run_v16_pipeline(
                 combined = _annotate_truncated_heredoc(combined, ans_tok)
                 if is_degen:
                     step_rec["degenerate_log_overflow"] = True
-                    verified = False
-                    unverified_reason = "degenerate_log_overflow"
+                    stopped_reason = "degenerate_log_overflow"
                     degen_abort = True
                     messages.append({"role": "tool", "tool_call_id": tc["id"], "content": combined})
                     step_rec["tool_calls"].append({"name": "bash", "command": cmd[:200], "exit_code": rc, "out_chars": len(combined), "degenerate": True})
@@ -1232,7 +1174,10 @@ async def run_v16_pipeline(
             elif fn_name == "view_image":
                 img_path = str(args.get("path") or "").strip()
                 crop_box = args.get("crop")
-                zoom = max(0.25, min(4.0, float(args.get("zoom") or 1.0)))
+                try:
+                    zoom = max(0.25, min(4.0, float(args.get("zoom") or 1.0)))
+                except (TypeError, ValueError):
+                    zoom = 1.0
                 fetch_path = img_path
                 view_label = img_path
                 try:
@@ -1271,7 +1216,7 @@ async def run_v16_pipeline(
                 p_role = str(args.get("role") or "tester")
                 p_goal = str(args.get("goal") or "").strip()
                 p_bg = bool(args.get("background", False))
-                p_turns = int(args.get("max_turns") or 10)
+                p_turns = _pr.whole_number(args.get("max_turns"), 10)
                 p_out = await partner_mgr.spawn(
                     role=p_role,
                     goal=p_goal,
@@ -1343,6 +1288,7 @@ async def run_v16_pipeline(
 
         if repeat_tool_streak >= 8:
             step_rec["loop_aborted"] = True
+            stopped_reason = "repeated_tool_call"
             trace.append(step_rec)
             _flush_trace()
             break
@@ -1372,13 +1318,13 @@ async def run_v16_pipeline(
             active_tier == "TIER_1_FAST"
             and escalate_turn_threshold > 0
             and turn >= escalate_turn_threshold
-            and signoff_attempts == 0
             and not is_last
         ):
-            await _escalate_tier("TIER_2_STANDARD", f"turn_{turn}_without_signoff", turn)
+            await _escalate_tier("TIER_2_STANDARD", f"turn_{turn}_still_working", turn)
 
         # --- Warm Tactical Critic / Mentor (process & drift oversight; disabled on normal TIER_1_FAST) ---
-        if not is_last and periodic_watchers:
+        late = _minutes_since(run_t0) >= _t_plan.justify_within_minutes > 0
+        if not is_last and periodic_watchers and not wrapped_up_at:
             fire, sb_reason, gate_err = _default_should_invoke_critic(
                 turn, sb_steps, recent_turns, last_review_step=last_review_step
             )
@@ -1439,49 +1385,85 @@ async def run_v16_pipeline(
                     watcher_errors.append(err_ev)
                     with (logs_dir / "second_brain_events.jsonl").open("a") as f:
                         f.write(json.dumps(err_ev) + "\n")
-            elif turn >= 3 and turn - last_mentor_step >= 5 and turn - last_review_step >= 5:
+            elif turn >= 3 and (
+                turn - last_mentor_step >= 5
+                or (turn - last_mentor_step >= 3 and cumulative_worker_think_tokens - think_at_last_mentor >= _t_plan.mentor_after_thinking)
+                or (late and not asked_late)
+            ):
+                since_turns = turn - max(0, last_mentor_step)
                 last_mentor_step = turn
-                try:
-                    men = await asyncio.to_thread(
+                think_at_last_mentor = cumulative_worker_think_tokens
+
+                async def _ask_mentor(reason: str) -> _crev.ReviewerResult:
+                    r = await asyncio.to_thread(
                         _crev.run_cached_reviewer,
                         base_url,
                         model,
                         messages,
                         V16_TOOLS,
-                        reason=f"mentor:step={turn}",
+                        reason=reason,
                         temperature=1.0,
                         max_tokens=16384,
                         chat_fn=chat_fn,
                         role="mentor",
                         reasoning_effort=active_effort,
+                        suggested=mentor_ideas,
+                        since_turns=since_turns,
+                        late_minutes=_t_plan.justify_within_minutes if late else 0,
+                        reasoning_budget=_t_plan.watcher_reasoning_budget,      # it judges and suggests; without a limit it solves the task in its head
                     )
                     mev = {
                         "turn": turn,
                         "role": "mentor",
-                        "reason": f"mentor:step={turn}",
-                        "passed": men.passed,
-                        "wall_s": men.wall_s,
-                        "prompt_tokens": men.prompt_tokens,
-                        "cached_tokens": men.cached_tokens,
-                        "uncached_tokens": men.uncached_tokens,
-                        "completion_tokens": men.completion_tokens,
-                        "tools_suppressed": men.tools_suppressed,
-                        "role_slip": men.role_slip,
-                        "finish_reason": men.finish_reason,
-                        "raw_content": men.raw_content,
-                        "advisory_text": men.advisory_text,
+                        "reason": reason,
+                        "passed": r.passed,
+                        "wall_s": r.wall_s,
+                        "prompt_tokens": r.prompt_tokens,
+                        "cached_tokens": r.cached_tokens,
+                        "uncached_tokens": r.uncached_tokens,
+                        "completion_tokens": r.completion_tokens,
+                        "tools_suppressed": r.tools_suppressed,
+                        "role_slip": r.role_slip,
+                        "finish_reason": r.finish_reason,
+                        "raw_content": r.raw_content,
+                        "advisory_text": r.advisory_text,
+                        "verdict": r.verdict,
+                        "stuck_before": stuck_in_a_row,
                     }
                     sb_events.append(mev)
                     with (logs_dir / "second_brain_events.jsonl").open("a") as f:
                         f.write(json.dumps(mev) + "\n")
+                    return r
+
+                try:
+                    men = await _ask_mentor(f"mentor:step={turn}")
+                    asked_late = late        # only now: if the call failed, the next turn asks again
+                    if not men.verdict:      # it did the coder's job, or said nothing; without this the next look is 5 turns or more away
+                        men = await _ask_mentor(f"mentor:again:step={turn}")
+                    if men.verdict == "STUCK" and (late or stuck_in_a_row >= MENTOR_TRIES):
+                        # Two new approaches have failed, or time is up and there is no method it can justify. Ending a run cannot be undone, so the mentor is asked twice (replays of 12-24: one answer
+                        # alone would have ended a run that was solved six minutes later).
+                        men = await _ask_mentor(f"mentor:confirm:step={turn}")
+                        if men.verdict == "STUCK":
+                            wrapped_up_at, wrap_up_why = turn, "late" if late else "stuck"
+                            last_turn = min(max_turns, turn + WRAP_UP_TURNS)
+                            step_rec["wrap_up"] = True
                     await _save_ckpt(environment, logs_dir, "mentor", turn, model, instruction, messages, men.advisory_text)
-                    if not men.passed and men.advisory_text:
+                    if wrapped_up_at:
+                        messages.append({"role": "user", "content": WRAP_UP_WHY[wrap_up_why] + WRAP_UP_NOTE + str(last_turn - turn)})
+                    elif men.verdict == "STUCK":
+                        stuck_in_a_row += 1
+                        mentor_ideas.append(men.advisory_text)
                         messages.append(
                             {
                                 "role": "user",
-                                "content": f"[MENTOR — ANOTHER ANGLE]\n{men.advisory_text}\nTake it or leave it.",
+                                "content": f"[MENTOR — A NEW APPROACH]\n{men.advisory_text}\nTry this, or something else that is new, and test it before you go on.",
                             }
                         )
+                    elif men.verdict == "PROGRESS":
+                        stuck_in_a_row = 0
+                        if men.advisory_text:
+                            messages.append({"role": "user", "content": f"[MENTOR — A HINT]\n{men.advisory_text}\nTake it or leave it."})
                 except Exception as exc:
                     step_rec["mentor_error"] = str(exc)
                     err_ev = {"turn": turn, "role": "mentor", "reason": f"mentor:step={turn}", "error": str(exc)}
@@ -1497,11 +1479,9 @@ async def run_v16_pipeline(
     critic_ran = sum(1 for e in sb_events if e.get("role") == "critic")
     mentor_ran = sum(1 for e in sb_events if e.get("role") == "mentor")
     critic_bad = sum(1 for e in sb_events if e.get("role") == "critic" and (e.get("role_slip") or not (e.get("raw_content") or "").strip()))
-    mentor_bad = sum(1 for e in sb_events if e.get("role") == "mentor" and (e.get("role_slip") or not (e.get("raw_content") or "").strip()))
+    mentor_bad = sum(1 for e in sb_events if e.get("role") == "mentor" and not e.get("verdict"))      # no verdict: empty, a role slip, or neither word
     critic_errs = sum(1 for e in watcher_errors if "critic" in str(e.get("role") or "")) + critic_bad
     mentor_errs = sum(1 for e in watcher_errors if "mentor" in str(e.get("role") or "")) + mentor_bad
-    signoff_ran = len(signoff_history)
-    signoff_errs = sum(1 for s in signoff_history if s.get("status") != "done" or s.get("verdict") == "COULD_NOT_VERIFY")
     phase0_errs = 1 if (phase0_res is not None and not phase0_res.workspace_clean) else 0
     spikes_errs = 1 if (spike_res is not None and (spike_res.verdict == "SPIKES_UNKNOWN" or not spike_res.workspace_clean)) else 0
     stage_counts: dict[str, dict[str, int]] = {
@@ -1510,7 +1490,6 @@ async def run_v16_pipeline(
         "spikes": {"ran": 1 if spike_res is not None else 0, "errors": spikes_errs},
         "critic": {"ran": critic_ran, "errors": critic_errs},
         "mentor": {"ran": mentor_ran, "errors": mentor_errs},
-        "signoff": {"ran": signoff_ran, "errors": signoff_errs},
         "relay": {"ran": len(relay_events), "errors": relay_errors},
     }
     return {
@@ -1523,10 +1502,11 @@ async def run_v16_pipeline(
         "escalations": escalation_events,
         "phase0": phase0_res,
         "spikes": spike_res,
-        "signoff_history": signoff_history,
         "final_content": final_content,
-        "verified": verified,
-        "unverified_reason": unverified_reason,
+        "finished": finished,
+        "stopped_reason": stopped_reason,
+        "wrapped_up_at": wrapped_up_at,
+        "wrap_up_why": wrap_up_why,
         "watchers_fired": len(sb_events),
         "watcher_errors": watcher_errors,
         "stage_counts": stage_counts,
@@ -1535,7 +1515,7 @@ async def run_v16_pipeline(
 
 
 class ShockwaveTeamAgentV16(BaseAgent):
-    """Harbor BaseAgent running the auto-scaled 4-stage Shockwave v16.1 human-team coding workflow."""
+    """Harbor BaseAgent running the auto-scaled Shockwave v16.1 human-team coding workflow."""
 
     def __init__(
         self,
@@ -1554,7 +1534,7 @@ class ShockwaveTeamAgentV16(BaseAgent):
         return "shockwave-team-v16"
 
     def version(self) -> str | None:
-        return "0.16.2-unified"
+        return VERSION
 
     async def setup(self, environment: BaseEnvironment) -> None:
         return None
@@ -1589,8 +1569,6 @@ class ShockwaveTeamAgentV16(BaseAgent):
             phase0_max_recon=int(os.environ.get("SHOCKWAVE_PHASE0_MAX_RECON") or "5"),
             phase0_max_revise=int(os.environ.get("SHOCKWAVE_PHASE0_MAX_REVISE") or "3"),
             spike_max_turns=int(os.environ.get("SHOCKWAVE_SPIKE_MAX_TURNS") or "6"),
-            max_signoff_rounds=int(os.environ.get("SHOCKWAVE_MAX_SIGNOFF_ROUNDS") or "2"),
-            signoff_max_turns=int(os.environ.get("SHOCKWAVE_SIGNOFF_MAX_TURNS") or "12"),
             fast_fail_infeasible=fast_fail,
             relay_trigger_tokens=int(os.environ.get("SHOCKWAVE_RELAY_TOKENS") or "200000"),
         )
@@ -1601,12 +1579,13 @@ class ShockwaveTeamAgentV16(BaseAgent):
             p0_res = out.get("phase0")
             sp_res = out.get("spikes")
             context.metadata = {
-                "version": "0.16.2-unified",
+                "version": VERSION,
                 "initial_tier": out.get("initial_tier"),
                 "active_tier": out.get("active_tier"),
                 "escalations": out.get("escalations"),
                 "phase0_agreed": p0_res.agreed if p0_res else None,
                 "phase0_rounds": p0_res.rounds_used if p0_res else None,
                 "spike_verdict": sp_res.verdict if sp_res else None,
-                "signoff_history": out.get("signoff_history"),
+                "finished": out.get("finished"),
+                "stopped_reason": out.get("stopped_reason"),
             }

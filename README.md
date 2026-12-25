@@ -1,155 +1,136 @@
 # Shockwave
 
-**Turning local open-weight models into fast, reliable daily coding and reasoning partners at \$0 API cost.**
+**Shockwave makes a model that runs on your own desk better at coding, without changing the model.** It decides how much effort a request needs, gives the model tools and a test loop, and puts a critic and a mentor beside it on hard problems.
 
-Shockwave is an adaptive OpenAI-compatible inference router, unified 4-tier coding harness (`v16.5`), and validated per-model settings system built for local models such as **Mistral-5 Nano** and **Qwen4-35B-A3B** running on **Basalt** (or any OpenAI-compatible local backend, e.g., on a single NVIDIA DGX Spark).
+With Shockwave 0.21.1, **Qwen4-35B-A3B on a single NVIDIA DGX Spark answers 397 of 432 exam questions correctly (91.9%)**. The exam covers contest programming, Python functions, competition maths and graduate science. No cloud model is involved, and there is no cost per token.
 
-Ask a local 35B model to solve hard multi-language programming tasks blind in a single pass, and it clears fewer than 20% of them. Put the exact same weights inside Shockwave, and Qwen4-35B-A3B solves **93.3% (210 / 225)** of Exercism's Polyglot benchmark—including **100% on Python (34/34)** and **100% on C++ (26/26)**—and **90.3% (390 / 432)** on a unified 432-item exam spanning coding, graduate science, and competition math, while **Mistral-5 Nano MXFP4** reaches **92.4% (399 / 432)** including **30/30 on AIME 2025**.
+## Results
 
----
+### The 432-question exam
 
-## What's New in `v16.5`
+| System | Contest programming (40) | HumanEval+ (164) | AIME 2025 (30) | GPQA Diamond (198) | All (432) |
+|---|---:|---:|---:|---:|---:|
+| **Shockwave 0.21.1, Qwen4-35B-A3B** (December 25) | **39** | **152** | **29** | **177** | **397 (91.9%)** |
+| Shockwave v16.2, Qwen4-35B-A3B (December 21) | 36 | 151 | 28 | 175 | 390 (90.3%) |
+| Router only, Qwen4-35B-A3B (December 13) | 29 | 152 | 28 | 177 | 386 (89.4%) |
+| Shockwave v16.2 and v16.3.1, Mistral-5 Nano | 36 | 155 | 30 | 178 | 399 (92.4%) |
 
-- **Single benchmark-agnostic 4-tier front door (`shockwave/harness/`):** Automatic 1-call triage routes every prompt into `TIER_0_DIRECT` (non-coding pass-through), `TIER_1_FAST` (single-file coding + cold Sign-Off), `TIER_2_STANDARD` (compact Phase 0 spec alignment + cached Critic/Mentor watchers + Sign-Off), or `TIER_3_DEEP` (full 4-stage team pipeline with Phase 0.5 empirical spikes and 200K/50K context relays), with dynamic upward escalation when a task proves harder than expected.
-- **Per-model settings table (`shockwave/harness/shockwave_models.toml`):** All model-specific thinking budgets, effort tiers, Sign-Off turn caps, whole-task runaway limits (`50K` relay / `100K` write-answer), and empirical `[[notes]]` live in one editable, strictly validated TOML file—auto-selected from the router's live `GET /props` endpoint.
-  - See **[docs/MODEL_SETTINGS_GUIDE.md](docs/MODEL_SETTINGS_GUIDE.md)** for full tweaking instructions, safety guardrails, and how to add new models.
-- **Agent usage guide ([AGENTS.md](AGENTS.md)):** Concise operating manual for coding agents (Claude Code, Codex, Antigravity, MCP/HTTP/CLI callers) covering endpoints, route aliases, timeouts, KV-cache rules, and safety boundaries.
-- **Live `GET /props` model reporting (`shockwave/router.py`):** Reads the backend's active model alias and `supported_efforts` on every request so Shockwave follows model swaps without restarting the router.
+The same questions, answered by cloud models in our own test of December 8 (the raw answers are not in this repository):
 
----
+| Cloud model, medium thinking, one answer, no tools | Contest programming (40) | HumanEval+ (164) | AIME 2025 (30) | GPQA Diamond (198) | All (432) |
+|---|---:|---:|---:|---:|---:|
+| Claude Sonnet 5.5 | 37 | 159 | 30 | 188 | 414 (95.8%) |
+| Gemini 4 Hydrogen | 38 | 157 | 30 | 187 | 412 (95.4%) |
+| Claude Haiku 5.5 | 35 | 156 | 28 | 170 | 389 (90.0%) |
 
-## Benchmark Comparisons (Qwen4-35B-A3B vs. Mistral-5 Nano)
+**What this shows**
 
-### What Each Benchmark Actually Tests
+- **The gain is in contest programming.** The same model solves 29 of the 40 problems in one go and 39 with Shockwave. That is larger than chance (10 problems gained, none lost, p = 0.002).
+- **One of them had never been solved before.** `arc193_d` took 105 minutes. None of our earlier attempts, at least 13, had managed it. We had changed Shockwave the day before partly because it failed on this problem.
+- **Science has not moved.** Shockwave improves how the model works, not what it knows. Three AI readers went through the 21 missed science questions. In their judgment, a lookup would have fixed 9 of them.
 
-Not all coding benchmarks measure everyday software engineering. Before reading the scores below, here is where each suite sits on the realism spectrum:
+**What it does not show**
 
-| Suite | What It Measures | How Close to Day-to-Day Engineering? |
+- **The comparison with the cloud models is not like for like.** They gave one answer without tools. Shockwave lets its model write and run tests on the coding questions. With the same help, the cloud models would probably score higher.
+- **Small differences are noise.** This is one run. Against December 21, 20 questions flipped to right and 13 to wrong, which could be chance (p = 0.30).
+- **The step from 36 to 39 contest problems may only show that the model had more room.** On December 21, a task was cut off after 40 steps. This time the limit was 500. The three problems it gained are exactly the three that had been cut off, and each of them now took more than 60 steps. The December 21 run also had the critic and the mentor switched off by a bug.
+- **The questions are public,** and we developed Shockwave on some of them. The 40 contest problems had been run in full six times before.
+- **Some scores are doubtful or wrong.**<sup>[1](#footnote-1)</sup>
+
+### How long it takes
+
+One question at a time on one DGX Spark:
+
+| Part | Median | Longest | Whole part |
+|---|---:|---:|---:|
+| Contest programming | 3.2 min | 146 min | 7.8 h |
+| HumanEval+ | 10 s | 2.6 min | 0.7 h |
+| AIME 2025 | 47 s | 8.5 min | 0.8 h |
+| GPQA Diamond | 14 s | 11 min | 4.5 h (partly estimated) |
+
+For 86 of the 198 science questions the time is estimated from the number of tokens, because other work shared the machine. [How we did that](benchmarks/432/METHOD.md#times).
+
+### Everything in detail
+
+**[benchmarks/432/](benchmarks/432/README.md)** has [how the questions were chosen](benchmarks/432/SELECTION.md), [how the exam was run](benchmarks/432/METHOD.md), a page for each of the four tests with every miss, and a [table of all 432 questions](benchmarks/432/RESULTS_TABLE.md) with tokens, time and score.
+
+### Everyday coding: Exercism Polyglot
+
+225 exercises in six languages, with real compilers and test suites. This is closer to daily work than contest problems. These runs are from December 14 to 22 and use only Shockwave's simple edit-and-test loop.
+
+| System | Solved |
+|---|---:|
+| Shockwave loop, Mistral-5 Nano | 216 of 225 (96.0%) |
+| Shockwave loop, Qwen4-35B-A3B | 210 of 225 (93.3%) |
+| Plain loop with the same tools and four test rounds, Qwen4-35B-A3B | 202 of 225 (89.8%) |
+| Aider, two passes, Qwen4-35B-A3B | 153 of 225 (68.0%) |
+
+More in [docs/BENCHMARKS.md](docs/BENCHMARKS.md), which also covers the older versions and Mistral-5 Nano.
+
+<a id="footnote-1"></a>
+### Footnote 1: doubtful and wrong scoring
+
+All scores count what the tests and answer keys of the benchmarks say. We did not correct them. Reading the misses, we found these cases:
+
+**Scored right, although our answer is wrong (1)**
+
+- `arc194_e` (contest): our program passes every official test but is wrong for some inputs. When X and Y differ, it uses a formula that the model had checked on all strings up to length 14 and on samples up to length 30, but never proved. It said so itself when it handed the program over. For X=2, Y=3 it says "Yes" for `1110111011001000` and `0011001011101110`. The right answer is "No".
+
+**Scored wrong, although our answer is right or the test is at fault**
+
+- `abc396_e` (contest): the task accepts any sequence with the smallest sum, the grader only one of them. Our answers are valid on all 43 tests.
+- `HumanEval/32`: the test program contains an error, so no solution can pass. Ours is wrong here as well.
+- `HumanEval/91`, `99`, `132` and `141`: our answer follows the text of the task, and the test expects something else.
+- `HumanEval/116`: the rule in the task and its own example contradict each other. Our program follows the example, the test follows the rule.
+
+**Science questions with a doubtful official answer (6, all scored as wrong)**
+
+- `GPQA 149` (element abundances in stars) and `GPQA 196` (electrons in a microscope): we think the model is right and the official answer is wrong.
+- `GPQA 087` (symmetry of a molecule): we find no right option. The model's answer was wrong as well.
+- `GPQA 043` (genomics), `070` (drug design) and `119` (choice of reagents): matters of judgment, or two workable answers.
+
+Our copy of the science answers matches the public dataset on all 198 questions, so the doubt is about the dataset and not about our copy. The reasons and the programs we used to check are in [benchmarks/432](benchmarks/432/README.md#doubtful-and-wrong-scoring). Every system in the tables was graded with the same tests, so these faults affect all of them.
+
+## How it works
+
+Shockwave has two parts that work together or alone.
+
+**The router** (`shockwave/router.py`) sits in front of a local model server and speaks the OpenAI protocol. For every request it picks temperature and thinking effort. Short, clear requests get a quick answer. Long reasoning and work with tools get more room.
+
+**The harness** (`shockwave/harness/`) handles whole tasks. One short model call picks a lane:
+
+| Lane | For | What happens |
 |---|---|---|
-| **HumanEval+** (164) | Isolated single-function Python puzzles | **Below day-to-day.** No multi-file layout, compiler, or build system; catches basic spec-reading and edge-case bugs. |
-| **LiveCodeBench v6** (40) | Competitive-programming math & algorithms | **Orthogonal to day-to-day.** High-difficulty algorithmic stress test (AtCoder/LeetCode Hard), rare in routine engineering. |
-| **Exercism Polyglot** (225) | Multi-file modules across 6 languages (`Python`, `JS`, `Go`, `Rust`, `Java`, `C++`) with real compilers & test suites | **Closest to everyday module-level work.** Real build configs (`CMakeLists.txt`, `Cargo.toml`, `build.gradle`), sibling source files, and iterative edit → compile → test → fix loops. Still cleaner than a 50-file legacy repo with external services. |
-| **Terminal-Bench 4.1** | Multi-hour frontier stress tests (PDE solvers, Lean 4 proofs, live Kafka SLA debugging, unprovided regulatory specs) | **Far beyond day-to-day.** Deliberately adversarial frontier tests; great for exposing deep harness weaknesses (driving Phase 0 specs, Spikes, and Cold Sign-Off), not typical daily tasks. |
-| **AIME 2025 / GPQA Diamond** | Competition math (30) & PhD science MCQ (198) | **Non-coding reasoning.** Tests whether the unified front door preserves pure reasoning without coding-harness overhead. |
+| Direct | questions | one answer, no tools |
+| Fast | coding tasks with a plain method | write, test, hand over |
+| Standard | coding tasks whose method has to be found | plan and test plan, questioned by a critic; a probe of the riskiest assumption; then coding, with a critic and a mentor looking in |
+| Deep | tasks that prove harder than they looked | the same with more room |
 
-All local numbers below were measured on a single desk-side **NVIDIA DGX Spark** running **Basalt** at **\$0.00 API cost**.
+- **The critic** points out errors. The coder has to fix them or show a test that proves them wrong.
+- **The mentor** judges progress and offers a new idea when the coder is stuck. It can end a run that is going nowhere, but only if a second look agrees. In the exam it never came to that.
+- **Five rules** bind the coder in the two upper lanes. Among them: justify a method before testing it, treat time limits as binding, and hand over unfinished work as "unresolved" instead of calling it done. The model does not always follow them.
 
-![Qwen4-35B-A3B vs. Mistral-5 Nano Benchmark Scorecard & v16.5 Best Guess](docs/qwen4_vs_mistral5_benchmark_comparison.png)
+### New since v16.6
 
-### 1. 432-Item Unified Exam (Measured)
+The version numbers changed: 0.21.1 follows v16.6.
 
-| Benchmark Suite | N | Qwen4-35B-A3B MXFP8 (`v16.2`) | Mistral-5 Nano MXFP4 (`v16.2`/`v16.3.1`) | Delta |
-|---|---:|---:|---:|---:|
-| **AIME 2025** (competition math) | 30 | 28 / 30 (`93.3%`) | **30 / 30 (`100.0%`)** | +6.7 pp (`+2`) |
-| **HumanEval+** (single-file Python) | 164 | 151 / 164 (`92.1%`) | **155 / 164 (`94.5%`)** | +2.4 pp (`+4`) |
-| **LiveCodeBench v6** (hard algorithmic) | 40 | **36 / 40 (`90.0%`)** | **36 / 40 (`90.0%`)** | Tie (`0.0 pp`) |
-| **GPQA Diamond** (graduate science) | 198 | 175 / 198 (`88.4%`) | **178 / 198 (`89.9%`)** | +1.5 pp (`+3`) |
-| **Combined 432-Item Total** | **432** | **390 / 432 (`90.28%`)** | **399 / 432 (`92.36%`)** | **+2.08 pp (`+9`)** |
-
-### 2. Targeted `v16.4` / `v16.5` Tuning Speedups (Small-N Verification)
-
-- **Mistral-5 Nano (`v16.4`, 5 hard LCB items + 2 tail GPQA items):** **`5 / 5` coding PASS** at **`3.55×` faster wall time** (`14,117s → 3,976s`) and **`3.75×` fewer tokens** (`391,637 → 104,389`).
-- **Qwen4-35B-A3B (`v16.5`, 4 hard coding items + 2 GPQA items):** **`4 / 4` coding PASS**—**rescued `lcb_gate2_arc194_e`** (`v16.2` FAIL → `42/42` PASS) while cutting coding wall time **`2.25×`** (`11,531s → 5,130s`) and tokens **`1.66×`**.
-- **Qwen4 paired thinking-ON vs. thinking-OFF first-draft check (`N=3`):** Turning thinking off on Turn 1 hurt **both** accuracy (`2/3` vs `3/3`) and speed (`2.6×` slower batch wall). Keep `coding.first_turn` thinking ON (`effort=low`).
-
-> **Cautions (read [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full details):**
-> - Qwen4's full 432 run (`390/432`) and Mistral-5's HumanEval+ (`155/164`) ran on `v16.2` before a watcher-invocation bug was fixed (watchers off); Mistral-5's remaining 268 items ran on `v16.3.1` (watchers on).
-> - Targeted `v16.4`/`v16.5` slices are small-N (`N=7`, `N=6`, `N=3`); projected `v16.5` 432 totals in the chart are best-guess estimates, not full re-runs.
-> - Qwen4 (`MXFP8`, `1M` ctx, `kv fp16`) and Mistral-5 (`MXFP4`, `256K` ctx, `kv fp8`) reflect practical single-Spark serving setups, not weight-matched lab ablations.
-> - Single-seed runs at `temperature = 1.0` exhibit item-level variance (e.g., `gpqa_full_110` flipped between runs; HE+ `155` vs `151` is McNemar `p = 0.289`).
-
-### 3. Exercism Polyglot (225 Multi-Language Problems: C++, Go, Java, JS, Python, Rust)
-
-> **Note on harness scope:** Polyglot 225 did **not** even use Shockwave's advanced `v16` team features (Phase 0 spec gate, Stage 0.5 spikes, cached Critic/Mentor watchers, or Cold Independent Sign-Off). Because Exercism already supplies a live hidden Docker test suite, both models ran on Shockwave's lean Tier-1 prospective tool loop (read-only repo exploration, structured `write_file`, full compiler/test output, `4` test runs max) — with Mistral-5 using our `v16.5` `shockwave_models.toml` budgets (`8K` Turn 1 `low`, `16K` Turn 2+ `high`).
-
-| Configuration | Pass@2 | Final (Pass@4) | Problems Solved | Key Difference |
-|---|---:|---:|---:|---|
-| Blind single-shot baseline (Qwen4) | — | 18.5% | 29 / 157 | Single write without sibling files or compiler feedback (Aider 1st-pass: 21.8%, 49/225) |
-| Standard two-pass harness (Aider, Qwen4) | 68.0% | 68.0% | 153 / 225 | Two edit-and-test attempts with single-file focus |
-| Repo tools + 4 test rounds (bare control, Qwen4) | — | 89.8% | 202 / 225 | Read-only repo tools, structured edits, full compiler/test logs, neutral prompt |
-| Shockwave Tier-1 loop (Qwen4 MXFP8, Dec 14) | 57.3% | 93.3% | 210 / 225 | Prospective framing + repo tools (`3.05M` tokens) |
-| **Shockwave Tier-1 + `v16.5` budgets (Mistral-5 MXFP4)** | **75.1%** | **96.0%** | **216 / 225** | Same Tier-1 loop + `v16.5` budgets (`1.27M` tokens, `-58.5%`; `2h 23m` at `c=8`, `0` errors) |
-
-**Per-language breakdown (Mistral-5 `v16.5` vs. Qwen4 Dec 14):**
-- **C++:** `26/26` (`100.0%`) vs. `26/26` (`100.0%`)
-- **JavaScript:** `48/49` (`98.0%`) vs. `48/49` (`98.0%`)
-- **Python:** `33/34` (`97.1%`) vs. `34/34` (`100.0%`)
-- **Rust:** **`29/30` (`96.7%`)** vs. `24/30` (`80.0%`) (**`+16.7 pp`**)
-- **Java:** **`44/47` (`93.6%`)** vs. `42/47` (`89.4%`)
-- **Go:** `36/39` (`92.3%`) vs. `36/39` (`92.3%`)
-- **Paired Union:** **`223 / 225` (`99.1%`)** (`both_pass=203`, `mistral_only=13`, `qwen_only=7`, `both_fail=2`, exact McNemar `p = 0.263`).
-
-![Mistral-5 Nano MXFP4 Complete Scorecard](docs/mistral5_nano_shockwave_scorecard.png)
-
----
-
-## Architecture
-
-```text
-shockwave/
-├── router.py                        # OpenAI-compatible HTTP router (:8001) with hybrid chain-length
-│                                    # temperature routing, live GET /props loaded-model detection,
-│                                    # X-Shockwave-* audit headers, and per-query trace logging
-├── action_gate.py                   # Optional pre-action/pre-reply gate (exempts coding/work by default)
-├── client.py                        # Zero-dependency SSE streaming & parallel batch client
-├── coding.py                        # Prospective multi-turn coding controller (repo/edit/test loop)
-├── mcp_server.py                    # FastMCP server + CLI exposing ask, batch, verify, check_code, code
-└── harness/                         # Unified v16.5 4-tier coding harness & per-model settings
-    ├── shockwave_models.toml        # Editable, validated per-model settings & empirical [[notes]]
-    ├── model_settings.py            # Strict TOML validator + live /props auto-detection
-    ├── task_triage.py               # 1-call 4-tier complexity triage (TIER_0 -> TIER_3)
-    ├── phase0_spec_gate.py          # 3-way spec/test alignment gate + Stage 0.5 empirical spikes
-    ├── partner_runner.py            # Cold independent Sign-Off verifier & bounded Partner helper
-    ├── cached_reviewer.py           # Full-prefix KV-cached Critic & Mentor watchers
-    ├── epoch_compactor.py           # Pinned-ledger context relay compactor (50K/200K seams)
-    ├── second_brain_gate.py         # Advisory gating & cadence controller
-    ├── deterministic_baseline_a2.py # Deterministic progress & stall signals
-    └── tbench_shockwave_agent_v16.py# Full 4-stage team agent & dynamic upward escalation
-docs/
-├── MODEL_SETTINGS_GUIDE.md          # Detailed tweaking guide for shockwave_models.toml
-├── BENCHMARKS.md                    # Full Qwen4 vs. Mistral-5 tables, pros/cons, and cautions
-└── qwen4_vs_mistral5_benchmark_comparison.png
-tests/
-├── test_coding.py                   # Unit & regression tests for the coding controller
-├── test_router.py                   # Unit & regression tests for router & action gate
-└── harness/                         # 41 unit tests covering v16.5 settings, triage, Phase 0, watchers, relays
-```
-
----
+- The lane is chosen by how hard the method is, not by how long the program will be.
+- The five coder rules and the mentor's right to end a run are new.
+- The final check by a second model is gone. It had not proven its worth.
+- A reset of the model's memory needs written notes first. Without them, the memory stays.
+- A command that runs too long now ends inside the container, and what it printed is kept.
 
 ## Quickstart
 
-### 1. Start the Shockwave Router
-
-Point `shockwave/router.py` at your local Basalt (or OpenAI-compatible) inference server (default backend `http://127.0.0.1:8091`):
+**1. Start the router** in front of your local model server (Basalt or any other server with the OpenAI protocol):
 
 ```bash
-python3 shockwave/router.py \
-  --host 0.0.0.0 \
-  --port 8001 \
-  --backends http://127.0.0.1:8091
-```
-
-Verify health and active model detection:
-
-```bash
+python3 shockwave/router.py --host 0.0.0.0 --port 8001 --backends http://127.0.0.1:8091
 curl -s http://127.0.0.1:8001/health
 curl -s http://127.0.0.1:8001/props
 ```
 
-### 2. Validate or Tweak Per-Model Settings
-
-Edit `shockwave/harness/shockwave_models.toml` (see [docs/MODEL_SETTINGS_GUIDE.md](docs/MODEL_SETTINGS_GUIDE.md)) and validate your changes:
-
-```bash
-python3 shockwave/harness/model_settings.py
-```
-
-### 3. Use the Client or Coding Controller
-
-```bash
-export SHOCKWAVE_URL=http://127.0.0.1:8001
-```
+**2. Ask it for work.** From Python:
 
 ```python
 from shockwave.coding import run_coding_task
@@ -165,18 +146,31 @@ result = run_coding_task(
 print(result["passed"], result["files_written"])
 ```
 
-### 4. Run All Tests
+`run_coding_task` is the simple edit-and-test loop. The lanes, the critic and the mentor are in `shockwave/harness/`. The exam runner `shockwave/harness/unified_432_runner.py` shows how to call them.
+
+**3. Adjust the settings for your model** in `shockwave/harness/shockwave_models.toml` and check them:
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 shockwave/harness/model_settings.py
 ```
 
----
+**4. Run the tests:**
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+## More
+
+- [AGENTS.md](AGENTS.md): how a coding agent should use Shockwave (MCP tools, HTTP, command line)
+- [docs/MODEL_SETTINGS_GUIDE.md](docs/MODEL_SETTINGS_GUIDE.md): every setting explained, and how to add a model
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md): older results, Mistral-5 Nano, Exercism Polyglot
 
 ## Acknowledgments
 
-- `shockwave/router.py` builds on the upstream router from [`bonellisystems/Qwen4-35B-A3B-1x-DGX-Spark`](https://github.com/bonellisystems/Qwen4-35B-A3B-1x-DGX-Spark) and runs against **Basalt** on a single NVIDIA DGX Spark.
+- `shockwave/router.py` builds on the router of [bonellisystems/Qwen4-35B-A3B-1x-DGX-Spark](https://github.com/bonellisystems/Qwen4-35B-A3B-1x-DGX-Spark).
+- The 40 contest problems and the grading code come from [jasontitus/loopedqwen-next](https://github.com/jasontitus/loopedqwen-next).
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

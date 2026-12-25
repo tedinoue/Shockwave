@@ -8,7 +8,7 @@
 #
 # [untested] is used for any model without its own section. A model's section lists only what differs from it.
 #
-# NOTES ARE PART OF THE SETTINGS (Ted ruling 2026-12-22 05:34 EST). Every model section must have at least one,
+# NOTES ARE PART OF THE SETTINGS. Every model section must have at least one,
 # and the loader refuses the file without them. When a run teaches you something about a model, add a note here
 # the same day. Each note has four required fields:
 #   added  : the date          trap   : what will catch you out
@@ -63,7 +63,6 @@ efforts = "ask the engine"        # it lists the words it accepts, and "none" wh
 
 [untested.direct]                 # questions answered in one reply, no files
 multiple_choice = { thinking = "on", effort = "high", think = 61440 }   # start loose, tighten once measured
-hard_math       = { thinking = "on", effort = "high", think = 61440 }
 other           = { thinking = "on", effort = "high", think = 61440 }
 
 [untested.coding]
@@ -74,14 +73,12 @@ small_task     = { thinking = "on", effort = "low",  think = 16384 }
 medium_task    = { thinking = "on", effort = "high", think = 16384 }
 large_task     = { thinking = "on", effort = "high", think = 24576 }
 watchers       = { thinking = "on", effort = "low",  think = 4096 }
-signoff_small  = { thinking = "on", effort = "low",  think = 8192, turns = 5 }
-signoff_medium = { thinking = "on", effort = "low",  think = 8192, turns = 8 }
-signoff_large  = { thinking = "on", effort = "low",  think = 8192, turns = 12 }
 
 [untested.limits]
 fresh_start_at  = 50000           # total worker thinking with no answer file yet: summarize and restart clean
-write_answer_at = 100000          # total worker thinking: write the best answer now and finish
-test_seconds    = 120             # longest a self-test may run, Sign-Off included
+mentor_after_thinking = 50000      # worker thinking since the mentor's last check: the mentor looks again, and ends a run that is only spinning
+justify_within_minutes = 60        # from here on, a run without a method it can justify is told to wrap up (2026-12-24)
+test_seconds    = 120             # longest a self-test may run
 test_seconds_with_reason = 300
 
 
@@ -93,8 +90,8 @@ match   = "Mistral-5-Nano*"       # compared with the name the engine reports
 efforts = ["low", "high", "max"]
 can_turn_thinking_off = false     # "off" is quietly sent as "low"
 direct.multiple_choice = { thinking = "on", effort = "high", think = 32768 }   # over 32K: 1 right of 7
-direct.hard_math       = { thinking = "on", effort = "max",  think = 61440 }   # AIME 30 of 30
-coding.sorting         = { thinking = "on", effort = "low",  think = 64 }      # minimal thinking floor for routing
+direct.other           = { thinking = "on", effort = "max",  think = 61440 }   # maths, and every question without choices. AIME 30 of 30
+coding.sorting         = { thinking = "on", effort = "low",  think = 64 }      # minimal thinking floor for routing (2026-12-22)
 
 [[models."Mistral-5-Nano".notes]]
 added  = 2026-12-22
@@ -128,7 +125,7 @@ source = "2026-12-22 v16.4 7-item targeted run on Basalt 4a87bf759 (c=4)"
 
 [[models."Mistral-5-Nano".notes]]
 added  = 2026-12-22
-trap   = "On a model without thinking=off, think = 1 is an artificial floor whereas 64 tokens is the verified fast-response minimal-thinking floor (1.3-2.1s live on short classification/routing turns)."
+trap   = "On a model without thinking=off, think = 1 is an artificial floor whereas 64 tokens is the verified fast-response minimal-thinking floor (1.3-2.1s live on short classification and routing turns)."
 do     = "Use effort = low, think = 64 for routing (coding.sorting) and as the off-fallback floor when thinking='off' is unsupported."
 source = "2026-12-22 live minimal-thinking verification on Mistral-5 Nano"
 
@@ -141,10 +138,7 @@ match   = "Qwen4-35B-A3B*"
 efforts = ["low", "high", "xhigh"]
 can_turn_thinking_off = true
 direct.multiple_choice = { thinking = "on", effort = "high",  think = 61440 }  # over 32K: 9 right of 13
-direct.hard_math       = { thinking = "on", effort = "xhigh", think = 61440 }  # AIME 28 of 30
-coding.signoff_small   = { thinking = "on", effort = "low", think = 4096, turns = 3 }  # worth trying "off"
-coding.signoff_medium  = { thinking = "on", effort = "low", think = 4096, turns = 6 }
-coding.signoff_large   = { thinking = "on", effort = "low", think = 4096, turns = 8 }
+direct.other           = { thinking = "on", effort = "xhigh", think = 61440 }  # maths, and every question without choices (2026-12-24). AIME 28 of 30
 
 [[models."Qwen4-35B-A3B".notes]]
 added  = 2026-12-22
@@ -155,20 +149,14 @@ source = "432-item run of 2026-12-21"
 [[models."Qwen4-35B-A3B".notes]]
 added  = 2026-12-22
 trap   = "On a hard coding task it can think past 200,000 tokens without ever writing an answer."
-do     = "Keep fresh_start_at and write_answer_at on."
+do     = "Keep fresh_start_at and mentor_after_thinking on: the mentor ends the run after two failed new approaches in a row."
 source = "432-item run of 2026-12-21: two items; a third stopped at 69,000"
-
-[[models."Qwen4-35B-A3B".notes]]
-added  = 2026-12-22
-trap   = "Its Sign-Off is slow because of rounds of tests, not thinking."
-do     = "Shorten Sign-Off with turns. Lowering think does little."
-source = "432-item run of 2026-12-21: 220 Sign-Offs"
 
 [[models."Qwen4-35B-A3B".notes]]
 added  = 2026-12-22
 trap   = "It knows only low, high and xhigh. Medium becomes high."
 do     = "Write one of its own three words."
-source = "Cal's live check of 2026-12-08"
+source = "live check of 2026-12-08"
 
 [[models."Qwen4-35B-A3B".notes]]
 added  = 2026-12-22

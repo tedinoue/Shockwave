@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"))
 import phase0_spec_gate as p0
 
 
@@ -41,11 +41,11 @@ class TestPhase0VerdictParsing(unittest.TestCase):
         self.assertFalse(p0.parse_critic_verdict(""))
         self.assertFalse(p0.parse_critic_verdict("REVISE\n1. [BOTH] Missing p99 SLA."))
         self.assertFalse(p0.parse_critic_verdict("NOT AGREED\nMissing formula term."))
-        # Prose prose containing "actually no" or "not agreed" must NOT turn AGREED into FAIL
+        # prose containing "actually no" or "not agreed" must NOT turn AGREED into FAIL
         self.assertTrue(p0.parse_critic_verdict("AGREED\nThere are actually no blocking gaps left."))
         self.assertTrue(p0.parse_critic_verdict("AGREED\nItems not agreed in round 1 are now resolved."))
         self.assertFalse(p0.parse_critic_verdict("AGREED\nREVISE"))
-        # No no word-overlap script heuristic; Critic judges repeat blockers via submit_verdict boolean
+        # no word-overlap script heuristic; Critic judges repeat blockers via submit_verdict boolean
         self.assertFalse(hasattr(p0, "_is_repeated_blocker"))
         # Phase 0 Critic prompt explicitly states NO PROGRAMMING boundary
         self.assertIn("NO programming, test execution, or shell probes", p0.PHASE0_CRITIC_SYSTEM)

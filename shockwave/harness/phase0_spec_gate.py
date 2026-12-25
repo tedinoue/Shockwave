@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 0: Pre-Coding Spec & Test-Plan Gate (3-Way Alignment, Ted 2026-12-21).
+"""Phase 0: Pre-Coding Spec & Test-Plan Gate (3-Way Alignment, 2026-12-21).
 
 CONTENT-JUDGMENT-REVIEWED: only checks exact Critic protocol verdict sentinel ('AGREED' vs 'REVISE')
 and final-turn `<tool_call>` leak guard; never parses or scores LLM spec quality via regex.
@@ -45,7 +45,7 @@ except ImportError:  # Mac-side unit tests without harbor installed
     BaseEnvironment = Any  # type: ignore[misc,assignment]
     AgentContext = Any  # type: ignore[misc,assignment]
 
-DEFAULT_BASE_URL = os.environ.get("SPARK_SHOCKWAVE_URL", "http://100.82.216.125:8001")
+DEFAULT_BASE_URL = os.environ.get("SHOCKWAVE_URL") or os.environ.get("SPARK_SHOCKWAVE_URL", "http://127.0.0.1:8001")
 DEFAULT_MODEL = "qwen4-35b-a3b-auto"
 DEGENERATE_LOG_CAP = 2 * 1024 * 1024
 MAX_REPO_SNAPSHOT_CHARS = 12_000
@@ -73,6 +73,23 @@ PHASE0_TOOLS: list[dict[str, Any]] = [
         },
     }
 ]
+
+# The fifth coder rule (2026-12-24). It binds the plan as well as the coder: "It should have worked from first
+# principles from the beginning."
+METHOD_RULE = (
+    "Before you test a method, justify it for a critic. If you can't, try a different idea. Success on small cases is only useful if it generalizes "
+    "and scales. If it doesn't, try a different idea. If your final method fits the tests but you can't say why it works, hand it over as UNRESOLVED."
+)
+_PLAN_WHY = (
+    "**Why the method is right:** " + METHOD_RULE + " So give the argument here, in a few sentences: why the method gives the right result for every "
+    "input the task allows, not only the examples. If no method can be justified yet, name the open step; the coder settles it by reasoning first."
+)
+_CRITIC_WHY = (
+    "The method must come with an argument why it is right for every input the task allows (for a bug fix: why this change removes the cause). Try to "
+    "break that argument: find the step with no reason, or a small input, worked out by hand, where the method fails. A step of the METHOD that is "
+    "called unproven, or left for the tests to settle, is a blocker. This is not about facts of the environment: those are settled by the checks "
+    "scheduled for later. Plain building with no method to argue passes this point."
+)
 
 PHASE0_WORKER_SYSTEM = (
     "You are the Lead Engineer entering PHASE 0 (Pre-Coding Specification).\n"
@@ -106,6 +123,7 @@ PHASE0_WORKER_SYSTEM = (
     "   - **6. Upfront Stage 0.5 Spikes & Feasibility Risks:** list the 1-4 cheapest read-only/probe-only upfront "
     "checks (e.g., G0..G3 probes, endpoint idempotency, latency/throughput floor, library/machinery availability) "
     "to convert `[ASSUMED]` risks to `[VERIFIED]` BEFORE full implementation begins.\n"
+    "   - **7.** " + _PLAN_WHY + "\n"
     "Keep `PROJECT_SPEC.md` concrete, technical, and under ~1,800 words."
 )
 
@@ -118,7 +136,8 @@ PHASE0_WORKER_COMPACT_SYSTEM = (
     "2. **Core Invariants & Edge Cases:** the 4-8 exact rules/corner cases that determine pass/fail (quote any "
     "quantitative/tolerance/performance phrase verbatim — never weaken it).\n"
     "3. **Provenance & Risks:** tag any non-obvious rule `[VERIFIED: <src>]`, `[DERIVED]`, or "
-    "`[ASSUMED — UNVERIFIED: <reason>]` (only list a Stage 0.5 probe if a genuine `[ASSUMED]` blocker exists)."
+    "`[ASSUMED — UNVERIFIED: <reason>]` (only list a Stage 0.5 probe if a genuine `[ASSUMED]` blocker exists).\n"
+    "4. " + _PLAN_WHY + " (Not counted in the length ceiling.)"
 )
 
 PHASE0_PARTNER_SYSTEM = (
@@ -148,8 +167,8 @@ PHASE0_PARTNER_SYSTEM = (
     "small-N oracles, limiting-case invariants, clean-state/fresh-container checks) with provenance tags.\n"
     "   - **4. Adversarial, Concurrency, Fault & Generalization Regimes:** cover production multi-worker/process "
     "configs, restarts/crashes/rolling deploys, fresh-state isolation, non-default inputs/variants, and boundary cases.\n"
-    "   - **5. Concrete Verification Plan:** exact test harness outline and go/no-go acceptance criteria runnable "
-    "inside `/tmp/partner_tests/` during Stage 2 Cold Sign-Off.\n"
+    "   - **5. Concrete Verification Plan:** exact test harness outline and go/no-go acceptance criteria that the "
+    "Worker can run before finishing.\n"
     "Keep `TEST_SPEC.md` concrete, technical, and under ~1,800 words."
 )
 
@@ -204,7 +223,7 @@ PHASE0_CRITIC_SYSTEM = (
     "`PROJECT_SPEC.md`, and the Partner's `TEST_SPEC.md`.\n"
     "Your job is to STOP the team from starting hours of coding on an incomplete, weakened, circular, "
     "conflicting, or infeasible premise — AND to approve immediately once both specs are truly solid and aligned.\n\n"
-    "Audit ALL SIX lenses rigorously:\n"
+    "Audit ALL SEVEN lenses rigorously:\n"
     "1. **Omissions vs. Task & Cited Standards:** Is any explicit requirement, important repo config/file, edge case, "
     "or standard component/term of a cited domain/mathematical/protocol/regulatory standard missing from either spec?\n"
     "2. **Metric Weakening / Proxy Substitution:** Compare EVERY quantitative, SLA, tolerance, accuracy, durability, "
@@ -222,7 +241,8 @@ PHASE0_CRITIC_SYSTEM = (
     "equation, constant, or external rule claimed as verified fact without a real cited source in the repo/environment. "
     "CRITICAL: NEVER overrule a peer's formula by asserting a different external formula from your own unverified "
     "memory — instead require an explicit `[ASSUMED — UNVERIFIED]` tag, an upfront Stage 0.5 probe/lookup if possible, "
-    "and `[DERIVED]` limiting-case/dimensional sanity checks that both specs agree on.\n\n"
+    "and `[DERIVED]` limiting-case/dimensional sanity checks that both specs agree on.\n"
+    "7. **Why the method is right:** " + _CRITIC_WHY + "\n\n"
     "STRICT OUTPUT PROTOCOL: Call `submit_verdict(verdict, findings)`:\n"
     "- `AGREED`: BOTH documents are complete, mutually consistent, non-circular, honestly provenance-tagged, and enforce "
     "every requirement and strict metric with zero blocking gaps (do NOT block on cosmetic wording, speculative "
@@ -240,6 +260,7 @@ PHASE0_CRITIC_COMPACT_SYSTEM = (
     "1. Missing explicit task requirement or weakened hard metric.\n"
     "2. Spec-vs-test contradiction or wrong-answer/circular oracle.\n"
     "3. Unverified external formula asserted as fact (never overrule from unverified memory — require `[ASSUMED]` + `[DERIVED]` check).\n"
+    "4. " + _CRITIC_WHY + "\n"
     "DO NOT block on wording, ceremony, extra test coverage wishes, or speculative scope.\n"
     "Call `submit_verdict(verdict='AGREED'|'REVISE', findings=...)` (keep findings <= 15 lines)."
 )
@@ -314,12 +335,16 @@ class Stage0_5SpikeResult:
 
 def parse_spike_verdict(text: str) -> str:
     """Fail-closed Stage 0.5 line-1 protocol check ('SPIKES_GO' | 'SPIKES_PIVOT' | 'SPIKES_INFEASIBLE' | 'SPIKES_UNKNOWN')."""
-    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    lines = [re.sub(r"^[\*#>\-\s`]+|[\*#:!\.\s`]+$", "", ln).upper() for ln in (text or "").splitlines()]
+    lines = [ln for ln in lines if ln]
+    while lines and (lines[0].startswith("SETTLED_FACTS") or lines[0] == "MARKDOWN"):      # the model puts the file's title above the word (6 of 7 runs of 2026-12-24); it was counted as an error
+        lines = lines[1:]
     if not lines:
         return "SPIKES_UNKNOWN"
-    first = re.sub(r"^[\*#>\-\s`]+|[\*#:!\.\s`]+$", "", lines[0]).upper()
-    if first in ("SPIKES_GO", "SPIKES_PIVOT", "SPIKES_INFEASIBLE"):
-        return first
+    first = lines[0]
+    for word in ("SPIKES_GO", "SPIKES_PIVOT", "SPIKES_INFEASIBLE"):      # the word it opens with counts: "SPIKES_GO (nothing infeasible)" is a go
+        if first.startswith(word):
+            return word
     if "INFEASIBLE" in first:
         return "SPIKES_INFEASIBLE"
     if "PIVOT" in first:
@@ -331,7 +356,7 @@ def parse_spike_verdict(text: str) -> str:
 
 def parse_critic_verdict(text: str) -> bool:
     """Fail-closed protocol check on Critic's line-1 sentinel ('AGREED' vs 'REVISE').
-    No prose phrase matching (Pons #21234): primary path is structured `submit_verdict` tool."""
+    No prose phrase matching: primary path is structured `submit_verdict` tool."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     if not lines:
         return False
@@ -511,7 +536,7 @@ async def _run_spec_author_round(
                     stats.tool_calls.append({"turn": turn, "cmd": "<blocked_final_turn_bash>", "exit_code": 2, "out_chars": len(err_msg)})
                     continue
                 cmd = str(args.get("command") or "")
-                t_sec = min(120, max(5, int(args.get("timeout_sec") or 60)))
+                t_sec = min(120, max(5, _pr.whole_number(args.get("timeout_sec"), 60)))
                 try:
                     ex = await environment.exec(cmd, timeout_sec=t_sec)
                     combined = f"exit_code={ex.return_code}\n--- STDOUT ---\n{ex.stdout or ''}\n--- STDERR ---\n{ex.stderr or ''}"

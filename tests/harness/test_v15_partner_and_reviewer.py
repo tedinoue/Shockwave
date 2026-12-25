@@ -86,20 +86,18 @@ class TestV15Reviewer(unittest.TestCase):
         self.assertFalse(r.passed)
         self.assertIn("flagged 2x", r.advisory_text)
 
-    def test_mentor_pass_and_advisory(self) -> None:
-        r1 = crev.run_cached_reviewer(
-            "http://localhost:8001", "m", [{"role": "user", "content": "hi"}], [],
-            reason="mentor", chat_fn=self._fake_chat("PASS"), role="mentor",
-        )
-        self.assertTrue(r1.passed)
-        self.assertEqual(r1.advisory_text, "")
-
-        r2 = crev.run_cached_reviewer(
-            "http://localhost:8001", "m", [{"role": "user", "content": "hi"}], [],
-            reason="mentor", chat_fn=self._fake_chat("Try an async client."), role="mentor",
-        )
-        self.assertFalse(r2.passed)
-        self.assertIn("async client", r2.advisory_text)
+    def test_mentor_verdicts(self) -> None:
+        def ask(text: str, tool_calls: list | None = None, **kw):
+            return crev.run_cached_reviewer(
+                "http://localhost:8001", "m", [{"role": "user", "content": "hi"}], [],
+                reason="mentor", chat_fn=self._fake_chat(text, tool_calls), role="mentor", **kw)
+        for text, want in (("PROGRESS", ("PROGRESS", "", True)), ("PROGRESS — reorder the branches.", ("PROGRESS", "reorder the branches.", False)),
+                           ("**STUCK:** Try an async client.", ("STUCK", "Try an async client.", False)), ("stuck\n\nSolve small cases.", ("STUCK", "Solve small cases.", False)),
+                           ("STUCK:", ("", "", False)), ("PASS", ("", "PASS", False)), ("PROGRESS is not accurate, try X.", ("", "PROGRESS is not accurate, try X.", False)),
+                           ("Progress so far is thin.", ("", "Progress so far is thin.", False)), ("PROGRESS.", ("PROGRESS", "", True)), ("Try an async client.", ("", "Try an async client.", False)), ("", ("", "", False))):
+            r = ask(text)
+            self.assertEqual((r.verdict, r.advisory_text, r.passed), want, text)
+        self.assertEqual(ask("", [{"id": "1", "function": {"name": "bash", "arguments": "{}"}}]).verdict, "")       # it did the worker's job instead
 
 
 class TestV15PartnerRunner(unittest.TestCase):

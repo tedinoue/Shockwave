@@ -1,4 +1,6 @@
-# Shockwave Benchmark Comparisons & Methodology Cautions
+# Older benchmark results: v16.2 to v16.5, Mistral-5 Nano, Exercism Polyglot
+
+> **Newer results:** the 432-question exam was run again with version 0.21.1 on December 25, 2026. See [benchmarks/432](../benchmarks/432/README.md). This page is kept as it was written on December 22. It still speaks of a "Sign-Off", a final check by a second model that has been removed since, and its projections for v16.5 were never measured on the full exam.
 
 All local results below were measured on a single desk-side **NVIDIA DGX Spark** running **Basalt** (`v0.10.0`) behind `shockwave/router.py` at **\$0.00 API cost**, graded offline on an idle machine with `auto336_grade.sh` / official Docker verifiers.
 

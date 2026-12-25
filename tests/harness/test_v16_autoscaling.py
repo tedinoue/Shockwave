@@ -79,7 +79,7 @@ class TestTaskTriageParsing(unittest.TestCase):
 
 
 class TestAutoScalingPipelines(unittest.TestCase):
-    def test_tier1_fast_skips_phase0_and_spikes_and_runs_cold_signoff(self) -> None:
+    def test_tier1_fast_skips_phase0_and_spikes_and_ends_at_the_hand_over(self) -> None:
         async def _run() -> None:
             env = FakeSimpleEnv()
             calls: list[str] = []
@@ -109,22 +109,6 @@ class TestAutoScalingPipelines(unittest.TestCase):
                         "finish_reason": "stop", "tool_calls": [],
                         "usage": {"prompt_tokens": 500, "completion_tokens": 20},
                     }
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    calls.append("cold_adversarial_signoff")
-                    self.assertIn("FAST-TRACK COLD DIFFERENTIAL VERIFICATION", messages[1]["content"])
-                    return {
-                        "content": "",
-                        "finish_reason": "tool_calls",
-                        "tool_calls": [{
-                            "id": "sv1",
-                            "type": "function",
-                            "function": {
-                                "name": "submit_verdict",
-                                "arguments": json.dumps({"verdict": "PASS", "evidence": "Differential oracle 100/100 match."}),
-                            },
-                        }],
-                        "usage": {"prompt_tokens": 350, "completion_tokens": 20},
-                    }
                 raise AssertionError(f"Unexpected call in TIER_1_FAST: {sys_p[:80]}")
 
             with tempfile.TemporaryDirectory() as td:
@@ -138,164 +122,11 @@ class TestAutoScalingPipelines(unittest.TestCase):
                 self.assertIsNone(out["phase0"])
                 self.assertIsNone(out["spikes"])
                 self.assertEqual(out["escalations"], [])
-                self.assertEqual(calls, ["triage", "fast_turn_1", "fast_turn_2", "cold_adversarial_signoff"])
-                self.assertTrue(out["verified"])
+                self.assertEqual(calls, ["triage", "fast_turn_1", "fast_turn_2"])
+                self.assertTrue(out["finished"])
+                self.assertEqual(out["stopped_reason"], "")
                 self.assertEqual(out["watcher_errors"], [])
                 self.assertTrue((Path(td) / "triage_result.json").exists())
-
-        asyncio.run(_run())
-
-    def test_signoff_could_not_verify_retries_without_blaming_worker(self) -> None:
-        async def _run() -> None:
-            env = FakeSimpleEnv()
-            so_calls = {"n": 0}
-            w_turns = {"n": 0}
-
-            def fake_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=600.0):
-                sys_p = messages[0]["content"]
-                if "Unified Shockwave Triage Router" in sys_p:
-                    return {"content": "TIER: TIER_1_FAST\nNEEDS_SPIKES: false\nNEEDS_PROVENANCE_AUDIT: false\nREASON: Simple.", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
-                if "FAST-TRACK implementation" in sys_p:
-                    w_turns["n"] += 1
-                    if w_turns["n"] == 1:
-                        return {"content": "coding", "finish_reason": "tool_calls", "tool_calls": [{"id": "b1", "type": "function", "function": {"name": "bash", "arguments": '{"command": "echo ok"}'}}], "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
-                    return {"content": "done", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    so_calls["n"] += 1
-                    v = "COULD_NOT_VERIFY" if so_calls["n"] == 1 else "PASS"
-                    return {
-                        "content": "",
-                        "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": f"sv_{so_calls['n']}", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": v, "evidence": "retry ok"})}}],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 15},
-                    }
-                raise AssertionError(f"Unexpected: {sys_p[:60]}")
-
-            with tempfile.TemporaryDirectory() as td:
-                out = await v16.run_v16_pipeline(
-                    instruction="Write f(x).", environment=env, base_url="http://x", model="m",
-                    chat_fn=fake_chat, logs_dir=Path(td), max_turns=10, auto_scale=True,
-                )
-                self.assertEqual(w_turns["n"], 2)  # Worker never forced to edit code on COULD_NOT_VERIFY
-                self.assertEqual(so_calls["n"], 2)
-                self.assertTrue(out["verified"])
-
-        asyncio.run(_run())
-
-    def test_resume_reloads_test_spec_and_settled_facts_for_signoff(self) -> None:
-        async def _run() -> None:
-            class ResumeEnv(FakeSimpleEnv):
-                async def exec(self, command: str, cwd: str | None = None, timeout_sec: int = 120):
-                    if "cat /tmp/TEST_SPEC.md" in command:
-                        return SimpleNamespace(return_code=0, stdout="MUST PASS P99 <= 5.0s", stderr="")
-                    if "cat /tmp/settled_facts.md" in command:
-                        return SimpleNamespace(return_code=0, stdout="FACT: Kafka chunk limit 1MB", stderr="")
-                    return await super().exec(command, cwd=cwd, timeout_sec=timeout_sec)
-
-            seen_signoff_prompt: list[str] = []
-            w_turns = {"n": 0}
-
-            def fake_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=600.0):
-                sys_p = messages[0]["content"]
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    seen_signoff_prompt.append(messages[1]["content"])
-                    return {
-                        "content": "",
-                        "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": "sv_r", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": "PASS", "evidence": "P99 verified"})}}],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 15},
-                    }
-                w_turns["n"] += 1
-                if w_turns["n"] == 1:
-                    return {"content": "run check", "finish_reason": "tool_calls", "tool_calls": [{"id": "r1", "type": "function", "function": {"name": "bash", "arguments": '{"command": "echo check"}'}}], "usage": {"prompt_tokens": 100, "completion_tokens": 15}}
-                return {"content": "ready", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
-
-            with tempfile.TemporaryDirectory() as td:
-                ckpt = Path(td) / "ckpt.json"
-                ckpt.write_text(json.dumps({"turn": 16, "messages": [{"role": "system", "content": "old"}, {"role": "user", "content": "task"}]}))
-                os.environ["SHOCKWAVE_RESUME_MSGS"] = str(ckpt)
-                try:
-                    out = await v16.run_v16_pipeline(
-                        instruction="Fix pipeline.", environment=ResumeEnv(), base_url="http://x", model="m",
-                        chat_fn=fake_chat, logs_dir=Path(td), max_turns=10, auto_scale=False,
-                        run_phase0=False, run_spikes=False,
-                    )
-                finally:
-                    os.environ.pop("SHOCKWAVE_RESUME_MSGS", None)
-                self.assertTrue(out["verified"])
-                self.assertEqual(len(seen_signoff_prompt), 1)
-                self.assertIn("MUST PASS P99 <= 5.0s", seen_signoff_prompt[0])
-                self.assertIn("FACT: Kafka chunk limit 1MB", seen_signoff_prompt[0])
-
-        asyncio.run(_run())
-
-    def test_tier1_escalates_to_tier2_after_two_signoff_failures(self) -> None:
-        async def _run() -> None:
-            env = FakeSimpleEnv()
-            counters = {"stage1": 0, "signoff": 0, "critic": 0}
-
-            def fake_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=600.0):
-                sys_p = messages[0]["content"]
-                last_u = str(messages[-1]["content"]) if messages else ""
-                if "Staff Engineering Triage Router" in sys_p or "Unified Shockwave Triage Router" in sys_p:
-                    return {
-                        "content": "TIER: TIER_1_FAST\nNEEDS_SPIKES: false\nNEEDS_PROVENANCE_AUDIT: false\nREASON: Looks simple.",
-                        "finish_reason": "stop", "tool_calls": [],
-                        "usage": {"prompt_tokens": 200, "completion_tokens": 20},
-                    }
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    counters["signoff"] += 1
-                    if counters["signoff"] <= 2:
-                        return {
-                            "content": "",
-                            "finish_reason": "tool_calls",
-                            "tool_calls": [{"id": f"svf{counters['signoff']}", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": "FAIL", "evidence": f"Edge case #{counters['signoff']} failed."})}}],
-                            "usage": {"prompt_tokens": 300, "completion_tokens": 20},
-                        }
-                    return {
-                        "content": "",
-                        "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": "svp", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": "PASS", "evidence": "Fixed edge cases."})}}],
-                        "usage": {"prompt_tokens": 300, "completion_tokens": 20},
-                    }
-                # Warm reviewer called on escalation
-                if "PEER REVIEWER" in last_u or "second-brain" in last_u.lower() or "Pause." in last_u:
-                    counters["critic"] += 1
-                    return {
-                        "content": "Check sign changes near zero.",
-                        "finish_reason": "stop", "tool_calls": [],
-                        "usage": {"prompt_tokens": 400, "completion_tokens": 15},
-                    }
-                if "FAST-TRACK implementation" in sys_p:
-                    counters["stage1"] += 1
-                    # Odd turns edit, even turns submit for signoff (turns 2, 4, 6 -> fail, fail+escalate, pass!)
-                    if counters["stage1"] in (1, 3, 5):
-                        return {
-                            "content": f"Edit {counters['stage1']}",
-                            "finish_reason": "tool_calls",
-                            "tool_calls": [{"id": f"t{counters['stage1']}", "type": "function", "function": {"name": "bash", "arguments": '{"command": "echo edit"}'}}],
-                            "usage": {"prompt_tokens": 400, "completion_tokens": 20},
-                        }
-                    return {
-                        "content": f"Submit {counters['stage1']}",
-                        "finish_reason": "stop", "tool_calls": [],
-                        "usage": {"prompt_tokens": 450, "completion_tokens": 15},
-                    }
-                raise AssertionError(f"Unexpected call: {sys_p[:80]} | {last_u[:80]}")
-
-            with tempfile.TemporaryDirectory() as td:
-                out = await v16.run_v16_pipeline(
-                    instruction="Deceptively tricky function.",
-                    environment=env, base_url="http://x", model="m",
-                    chat_fn=fake_chat, logs_dir=Path(td), max_turns=15, auto_scale=True,
-                )
-                self.assertEqual(out["initial_tier"], "TIER_1_FAST")
-                self.assertEqual(out["active_tier"], "TIER_2_STANDARD")
-                self.assertEqual(len(out["escalations"]), 1)
-                self.assertEqual(out["escalations"][0]["trigger"], "signoff_failed_2x")
-                self.assertEqual(len(out["signoff_history"]), 3)
-                self.assertTrue(out["signoff_history"][2]["passed"])
-                self.assertGreaterEqual(counters["critic"], 1)
 
         asyncio.run(_run())
 
@@ -350,13 +181,6 @@ class TestAutoScalingPipelines(unittest.TestCase):
                         "finish_reason": "stop", "tool_calls": [],
                         "usage": {"prompt_tokens": 550, "completion_tokens": 15},
                     }
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    return {
-                        "content": "",
-                        "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": "svp2", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": "PASS", "evidence": "All compact contract checks pass."})}}],
-                        "usage": {"prompt_tokens": 400, "completion_tokens": 15},
-                    }
                 raise AssertionError(f"Unexpected call: {sys_p[:80]}")
 
             with tempfile.TemporaryDirectory() as td:
@@ -370,11 +194,11 @@ class TestAutoScalingPipelines(unittest.TestCase):
                 self.assertTrue(out["phase0"].agreed)
                 self.assertEqual(out["phase0"].rounds_used, 1)
                 self.assertIsNone(out["spikes"])
-                self.assertTrue(out["signoff_history"][0]["passed"])
+                self.assertTrue(out["finished"])
 
         asyncio.run(_run())
 
-    def test_tier1_escalates_to_tier2_at_turn8_without_signoff(self) -> None:
+    def test_tier1_escalates_to_tier2_at_turn8_while_still_working(self) -> None:
         async def _run() -> None:
             env = FakeSimpleEnv()
             turns = {"n": 0}
@@ -387,12 +211,6 @@ class TestAutoScalingPipelines(unittest.TestCase):
                         "content": "TIER: TIER_1_FAST\nNEEDS_SPIKES: false\nNEEDS_PROVENANCE_AUDIT: false\nREASON: Simple.",
                         "finish_reason": "stop", "tool_calls": [],
                         "usage": {"prompt_tokens": 100, "completion_tokens": 15},
-                    }
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    return {
-                        "content": "SIGN_OFF_PASS\nOK.",
-                        "finish_reason": "stop", "tool_calls": [],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 10},
                     }
                 if "Pause." in last_u or "PEER REVIEWER" in last_u:
                     return {
@@ -423,7 +241,7 @@ class TestAutoScalingPipelines(unittest.TestCase):
                 self.assertEqual(out["initial_tier"], "TIER_1_FAST")
                 self.assertEqual(out["active_tier"], "TIER_2_STANDARD")
                 self.assertEqual(len(out["escalations"]), 1)
-                self.assertEqual(out["escalations"][0]["trigger"], "turn_8_without_signoff")
+                self.assertEqual(out["escalations"][0]["trigger"], "turn_8_still_working")
 
         asyncio.run(_run())
 
@@ -476,8 +294,6 @@ class TestAutoScalingPipelines(unittest.TestCase):
                             "usage": {"prompt_tokens": 100, "completion_tokens": 15},
                         }
                     return {"content": "Done", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    return {"content": "SIGN_OFF_PASS\nOK", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
                 raise AssertionError(f"Unexpected: {sys_p[:80]}")
 
             with tempfile.TemporaryDirectory() as td:
@@ -526,7 +342,7 @@ class TestAutoScalingPipelines(unittest.TestCase):
                 self.assertEqual(calls, ["triage", "direct"])
                 self.assertIsNone(out["phase0"])
                 self.assertIsNone(out["spikes"])
-                self.assertEqual(out["signoff_history"], [])
+                self.assertTrue(out["finished"])
                 self.assertIn("Kalman filter", out["direct_answer"])
                 self.assertTrue((Path(td) / "direct_answer.md").exists())
 
@@ -568,6 +384,10 @@ class TestAutoScalingPipelines(unittest.TestCase):
         self.assertEqual(p0.parse_spike_verdict(""), "SPIKES_UNKNOWN")
         self.assertEqual(p0.parse_spike_verdict("some random prose without a sentinel"), "SPIKES_UNKNOWN")
         self.assertEqual(p0.parse_spike_verdict("SPIKES_GO\nall good"), "SPIKES_GO")
+        for title in ("# SETTLED_FACTS.md\n\n", "`SETTLED_FACTS.md`\n", "```markdown\n# SETTLED_FACTS.md\n", "SETTLED_FACTS.md\n# SETTLED_FACTS.md\n"):
+            self.assertEqual(p0.parse_spike_verdict(title + "SPIKES_GO\nall good"), "SPIKES_GO")      # 2026-12-24: titles were counted as errors
+            self.assertEqual(p0.parse_spike_verdict(title), "SPIKES_UNKNOWN")
+        self.assertEqual(p0.parse_spike_verdict("SPIKES_GO (nothing infeasible)\nfacts"), "SPIKES_GO")
         self.assertEqual(p0.parse_spike_verdict("SPIKES_PIVOT\nchange approach"), "SPIKES_PIVOT")
         self.assertEqual(p0.parse_spike_verdict("SPIKES_INFEASIBLE\nblocked"), "SPIKES_INFEASIBLE")
 
@@ -580,16 +400,14 @@ class TestAutoScalingPipelines(unittest.TestCase):
         self.assertIn("Turn 10: cmd=cmd_5 line2 | exit=1 | tail=err line2", payload)
         self.assertTrue(all(a2.TURN_LINE_RE.match(ln) for ln in payload.splitlines() if ln.startswith("Turn ")))
 
-        # 3. Explicit effort ladder (zero 'default' in coding tiers; v16.4 drops xhigh default -> high, low for P0/Sign-Off)
+        # 3. Explicit effort ladder (zero 'default' in coding tiers; v16.4 drops xhigh default -> high, low for P0)
         self.assertEqual(tt.tier_plan_for("TIER_1_FAST").effort, "low")
         self.assertEqual(tt.tier_plan_for("TIER_2_STANDARD").effort, "high")
         self.assertEqual(tt.tier_plan_for("TIER_3_DEEP").effort, "high")
         self.assertEqual(tt.tier_plan_for("TIER_3_DEEP").phase0_effort, "low")
-        self.assertEqual(tt.tier_plan_for("TIER_3_DEEP").signoff_effort, "low")
-        self.assertEqual(tt.tier_plan_for("TIER_2_STANDARD").signoff_effort, "low")
         self.assertEqual(tt.tier_plan_for("TIER_0_DIRECT").effort, "")
 
-    def test_v16_4_speed_and_structured_verdict_fixes(self) -> None:
+    def test_v16_4_speed_fixes(self) -> None:
         async def _run() -> None:
             # 1. Triage caps 0/1-file self-contained puzzle from TIER_3_DEEP -> TIER_2_STANDARD
             def t3_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=180.0, reasoning_effort=None):
@@ -610,47 +428,23 @@ class TestAutoScalingPipelines(unittest.TestCase):
             self.assertTrue(tt.is_bounded_mcq_prompt("Which is right?\nA) one\nB) two\nC) three\nD) four"))
             self.assertFalse(tt.is_bounded_mcq_prompt("Find the sum of all integers n <= 1000."))
 
-            # 3. Worker Turn-1 8192 budget, bash 120s timeout clamp, Sign-Off low+8192+solution preload+forced tool_choice on final turn
+            # 3. Worker Turn-1 8192 budget, bash 120s timeout clamp
             seen_timeouts: list[int] = []
             seen_worker_budgets: list[int | None] = []
-            seen_signoff_calls: list[dict] = []
 
             class BudgetEnv(FakeSimpleEnv):
                 async def exec(self, command: str, cwd: str | None = None, timeout_sec: int = 120):
-                    if "wc -c < /app/solution.py" in command:
-                        return SimpleNamespace(return_code=0, stdout="def solve(): return 42\n", stderr="")
                     if "echo test" in command:
                         seen_timeouts.append(timeout_sec)
                     return SimpleNamespace(return_code=0, stdout="OK\n", stderr="")
 
             w_turn = {"n": 0}
-            so_turn = {"n": 0}
 
             def v164_chat(
                 base_url, model, messages, tools, tool_choice, max_tokens, timeout=600.0,
                 reasoning_effort=None, reasoning_budget_tokens=None,
             ):
                 sys_p = messages[0]["content"]
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    so_turn["n"] += 1
-                    seen_signoff_calls.append({
-                        "turn": so_turn["n"],
-                        "effort": reasoning_effort,
-                        "budget": reasoning_budget_tokens,
-                        "tool_choice": tool_choice,
-                        "first_user": messages[1]["content"],
-                    })
-                    if so_turn["n"] < 5:
-                        return {
-                            "content": "", "finish_reason": "tool_calls",
-                            "tool_calls": [{"id": f"sb{so_turn['n']}", "type": "function", "function": {"name": "bash", "arguments": '{"command": "echo check"}'}}],
-                            "usage": {"prompt_tokens": 200, "completion_tokens": 10},
-                        }
-                    return {
-                        "content": "", "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": "sv_fin", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": "PASS", "evidence": "Verified."})}}],
-                        "usage": {"prompt_tokens": 200, "completion_tokens": 10},
-                    }
                 w_turn["n"] += 1
                 seen_worker_budgets.append(reasoning_budget_tokens)
                 if w_turn["n"] == 1:
@@ -675,19 +469,12 @@ class TestAutoScalingPipelines(unittest.TestCase):
                 out = await v16.run_v16_pipeline(
                     instruction="Write solve().", environment=BudgetEnv(), base_url="http://x", model="m",
                     chat_fn=v164_chat, logs_dir=Path(td), max_turns=10, auto_scale=True,
-                    triage_override=triage, signoff_max_turns=3,
+                    triage_override=triage,
                 )
-                self.assertTrue(out["verified"])
+                self.assertTrue(out["finished"])
+                self.assertEqual(out["stopped_reason"], "")
                 self.assertEqual(seen_worker_budgets, [8192, 16384, 16384])
                 self.assertEqual(seen_timeouts, [120, 240])
-                self.assertEqual(seen_signoff_calls[0]["effort"], "low")
-                self.assertEqual(seen_signoff_calls[0]["budget"], 8192)
-                self.assertIn("def solve(): return 42", seen_signoff_calls[0]["first_user"])
-                # Final turn forced submit_verdict
-                self.assertEqual(
-                    seen_signoff_calls[-1]["tool_choice"],
-                    {"type": "function", "function": {"name": "submit_verdict"}},
-                )
 
             # 4. TIER_0_DIRECT MCQ 32K budget + direct_reasoning.md saved verbatim
             direct_seen = {}
@@ -741,8 +528,8 @@ class TestAutoScalingPipelines(unittest.TestCase):
                 )
                 self.assertEqual(calls["n"], 1)  # Aborted immediately on turn 1 overflow!
                 self.assertEqual(seen_efforts, ["low"])
-                self.assertFalse(out["verified"])
-                self.assertEqual(out["unverified_reason"], "degenerate_log_overflow")
+                self.assertFalse(out["finished"])
+                self.assertEqual(out["stopped_reason"], "degenerate_log_overflow")
                 self.assertEqual(out["stage_counts"]["triage"]["errors"], 1)  # Real triage parse_fallback preserved!
 
         asyncio.run(_run())

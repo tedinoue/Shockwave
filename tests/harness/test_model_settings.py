@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"))
 import model_settings as ms
 import task_triage as tt
 import tbench_shockwave_agent_v16 as v16
@@ -28,16 +28,18 @@ class TestModelSettingsValidator(unittest.TestCase):
         self.assertEqual(mp.profile_name, "Mistral-5-Nano")
         self.assertFalse(mp.is_untested)
         self.assertEqual(mp.direct["multiple_choice"].think, 32768)
-        self.assertEqual(mp.direct["hard_math"].effort, "max")
+        self.assertEqual(mp.direct["other"].effort, "max")
         self.assertFalse(mp.can_turn_thinking_off)
         self.assertEqual(mp.coding["sorting"].thinking, "on")
         self.assertEqual(mp.coding["sorting"].think, 64)
 
-        # Qwen4 profile: keeps 61440 MCQ cap (does NOT inherit Mistral's 32K cap!) and shorter Sign-Off turns
+        # Qwen4 profile: keeps 61440 MCQ cap (does NOT inherit Mistral's 32K cap!)
         qp = ms.resolve_model_profile("Qwen4-35B-A3B-MXFP8")
         self.assertEqual(qp.profile_name, "Qwen4-35B-A3B")
         self.assertEqual(qp.direct["multiple_choice"].think, 61440)
-        self.assertEqual(qp.coding["signoff_small"].turns, 3)
+        # 2026-12-24: maths runs at xhigh. The row was called hard_math, and no code read it
+        self.assertEqual(qp.request_kwargs("direct", "other"), {"reasoning_effort": "xhigh", "reasoning_budget_tokens": 61440})
+        self.assertEqual(qp.request_kwargs("direct", "multiple_choice"), {"reasoning_effort": "high", "reasoning_budget_tokens": 61440})
         self.assertTrue(qp.can_turn_thinking_off)
         q_sort_kw = qp.request_kwargs("coding", "sorting", temperature_when_off=0.7)
         self.assertEqual(q_sort_kw, {"enable_thinking": False, "temperature": 0.7})
@@ -81,14 +83,13 @@ class TestModelSettingsValidator(unittest.TestCase):
 
         # 5. Effort word not in model's efforts list
         c5 = copy.deepcopy(base)
-        c5["models"]["Mistral-5-Nano"]["direct"]["hard_math"]["effort"] = "xhigh"
+        c5["models"]["Mistral-5-Nano"]["direct"]["other"]["effort"] = "xhigh"
         self.assertTrue(any("is not one of" in e for e in ms.validate_settings_dict(c5)))
 
-    def test_whole_task_fresh_start_and_write_answer_limits(self) -> None:
+    def test_whole_task_fresh_start_and_no_stop_notice(self) -> None:
         async def _run() -> None:
             prof = ms.resolve_model_profile("Qwen4-35B-A3B")
             prof.limits["fresh_start_at"] = 100
-            prof.limits["write_answer_at"] = 200
 
             class NoFileEnv:
                 async def exec(self, cmd: str, cwd: str | None = None, timeout_sec: int = 120):
@@ -107,12 +108,6 @@ class TestModelSettingsValidator(unittest.TestCase):
                 seen_msgs.append(last_u)
                 if "DO NOT CALL TOOLS — WRITE MARKDOWN ONLY" in last_u:
                     return {"content": "# Relay Notebook\nPivot now.", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
-                if "Independent Cold Sign-Off Verifier" in str(messages[0].get("content") or ""):
-                    return {
-                        "content": "", "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": "sv1", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": "PASS", "evidence": "ok"})}}],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 10},
-                    }
                 calls["n"] += 1
                 if calls["n"] <= 2:
                     return {
@@ -136,9 +131,9 @@ class TestModelSettingsValidator(unittest.TestCase):
                     triage_override=triage,
                     model_profile=prof,
                 )
-                self.assertTrue(out["verified"])
+                self.assertTrue(out["finished"])
                 self.assertTrue(any("FRESH START AT" in m for m in seen_msgs))
-                self.assertTrue(any("WHOLE-TASK THINKING BUDGET REACHED" in m for m in seen_msgs))
+                self.assertFalse(any("THINKING BUDGET" in m for m in seen_msgs))      # gone since 0.19.0: the mentor decides
                 tr = json.loads((Path(td) / "shockwave_trace.json").read_text())
                 self.assertEqual(tr["model_settings"]["profile_name"], "Qwen4-35B-A3B")
 
@@ -189,13 +184,6 @@ class TestModelSettingsValidator(unittest.TestCase):
         async def _run_ctx():
             def chat_fn(base_url, model, messages, tools, tool_choice="auto", max_tokens=32768, timeout=600.0, **kw):
                 seen_max_tokens.append(int(max_tokens))
-                if any(t.get("function", {}).get("name") == "submit_verdict" for t in tools):
-                    return {
-                        "content": "",
-                        "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": "v1", "type": "function", "function": {"name": "submit_verdict", "arguments": '{"verdict":"PASS","evidence":"ok"}'}}],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 10},
-                    }
                 if len(seen_max_tokens) == 1:
                     return {
                         "content": "",

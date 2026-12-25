@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Automatic 3-Tier Task Triage & Dynamic Scaling Plan (Shockwave v16.6).
+"""Automatic 3-Tier Task Triage & Dynamic Scaling Plan (Shockwave v16.1, 2026-12-21).
 
 CONTENT-JUDGMENT-REVIEWED: parses only the structured triage protocol fields (`TIER:`, `NEEDS_SPIKES:`,
 `NEEDS_PROVENANCE_AUDIT:`, `REASON:`); never scores LLM prose or code quality with regex.
 
-Zero caller knobs (`#17696`): combines a fast (~0.5s) read-only workspace profile with a single
+Zero caller knobs: combines a fast (~0.5s) read-only workspace profile with a single
 cold LLM triage call (~5-15s) to route each task to the proportional verification tier:
-  - TIER_1_FAST:     single-file / pure-function / script / localized small bugfix -> skip Stage 0
-                     and Stage 0.5; Turn-1 5-bullet checklist; fast Cold Adversarial Sign-Off.
-  - TIER_2_STANDARD: multi-file module / algorithmic / tricky invariants -> compact <=45-line Stage 0
-                     (max 2 rounds), conditional Stage 0.5 only if empirical unknowns exist, Cold Sign-Off.
+  - TIER_1_FAST:     the method is plain from the request (pure function, script, localized small bugfix) ->
+                     skip Stage 0 and Stage 0.5; Turn-1 5-bullet checklist.
+  - TIER_2_STANDARD: the method has to be found or argued first, however short the program (2026-12-24: judge
+                     difficulty, not size), or a multi-file module -> compact <=45-line Stage 0
+                     (max 2 rounds), conditional Stage 0.5 only if empirical unknowns exist.
   - TIER_3_DEEP:     multi-service / distributed / strict SLA / external standard / long-horizon ->
-                     full 4-stage v16 pipeline (4-round spec gate + Stage 0.5 spikes + 200K relays + Sign-Off).
+                     full pipeline (4-round spec gate + Stage 0.5 spikes + 200K relays).
 
 Paired with runtime upward escalation in `tbench_shockwave_agent_v16.py` so cheap starts never trap
 deceptively hard tasks.
@@ -41,14 +42,21 @@ TRIAGE_SYSTEM_PROMPT = (
     "- `TIER_0_DIRECT`: Non-coding request — general Q&A, writing, explanation, conceptual analysis, or "
     "math/science reasoning/multiple-choice question that requires NO file creation/editing, NO repository "
     "changes, and NO shell/code execution against a workspace.\n"
-    "- `TIER_1_FAST`: Single-file (<= 3 source files) self-contained coding task — pure function, small utility "
-    "script, algorithmic coding problem, or localized small bugfix. No running daemons/services, no multi-process/"
-    "distributed concurrency, no strict latency/durability SLAs, no external regulatory/scientific standard to "
-    "recall offline, no multi-module build/bundler generalization across arbitrary layouts, and fast deterministic "
-    "verification (<5s).\n"
-    "- `TIER_2_STANDARD`: Multi-file feature or bundler/plugin/module refactor (>3 source files), moderately complex "
-    "algorithmic/numerical/parsing coding task with tricky hidden invariants or multi-module contracts, or data/ML/"
-    "monitoring code with real files/schemas — but NOT full multi-service infra or massive multi-hour architecture.\n"
+    "- `TIER_1_FAST`: The method is plain from the request, and writing it down is all that is left: a direct "
+    "translation of the description, a small utility or script, a standard data-structure exercise, or a "
+    "localized small bugfix. Nobody would need to argue why it is right. Self-contained, at most 3 source files, "
+    "no services, no external standard, fast deterministic verification (<5s).\n"
+    "- `TIER_2_STANDARD`: The method has to be found or argued first, however short the program is. Typical "
+    "signs: the best, fewest, longest or number of ways over many choices; whether something can be reached; a "
+    "process whose outcome must be predicted; input sizes that rule out the direct simulation or search; rules "
+    "that interact. A contest problem beyond the first, easy ones belongs here even when it is one file. Also: a "
+    "multi-file feature or module refactor (>3 source files), multi-module contracts, or data/ML/monitoring code "
+    "with real files/schemas, but NOT full multi-service infra.\n"
+    "Judge how hard it is to find a right method, never how small the program is.\n"
+    "First ask what is wanted. If it is an answer and not a program, it is `TIER_0_DIRECT`, however hard the "
+    "question is. If the work is a service, a scheduler, a watcher, a deployment or anything else under "
+    "`TIER_3_DEEP`, it stays there, however few files it has. Only between `TIER_1_FAST` and `TIER_2_STANDARD` "
+    "does the difficulty of the method decide.\n"
     "- `TIER_3_DEEP`: Multi-service or stateful infrastructure (daemons, queues/Kafka, DBs, containers, "
     "supervisor, rolling deploys), strict latency/durability/concurrency SLAs, external domain/regulatory/"
     "mathematical/formal-proof standards (e.g. Basel/finance specs, PDE numerical solvers, formal Lean/Coq "
@@ -106,21 +114,17 @@ class TierPlan:
     spike_max_turns: int
     periodic_watchers: bool
     critic_stride: int
-    max_signoff_rounds: int
-    signoff_max_turns: int
     escalate_turn_threshold: int  # 0 = disabled
-    escalate_signoff_fails: int   # 0 = disabled
     phase0_effort: str = "low"
     phase0_reasoning_budget: int = 8192
-    signoff_effort: str = "low"
     turn1_reasoning_budget: int = 8192
     worker_reasoning_budget: int = 16384
-    signoff_reasoning_budget: int = 8192
     watcher_effort: str = "low"
     watcher_reasoning_budget: int = 4096
     direct_mcq_reasoning_budget: int = 61440
     fresh_start_at: int = 50000
-    write_answer_at: int = 100000
+    mentor_after_thinking: int = 50000
+    justify_within_minutes: int = 60
     test_seconds: int = 120
     test_seconds_with_reason: int = 300
 
@@ -150,9 +154,6 @@ def tier_plan_for(
     p_med = prof.coding["medium_task"]
     p_large = prof.coding["large_task"]
     p_watch = prof.coding["watchers"]
-    p_so_s = prof.coding["signoff_small"]
-    p_so_m = prof.coding["signoff_medium"]
-    p_so_l = prof.coding["signoff_large"]
     p_mcq = prof.direct["multiple_choice"]
 
     common_limits = dict(
@@ -163,7 +164,8 @@ def tier_plan_for(
         watcher_reasoning_budget=int(p_watch.think or 4096),
         direct_mcq_reasoning_budget=int(p_mcq.think or 61440),
         fresh_start_at=int(lim.get("fresh_start_at", 50000)),
-        write_answer_at=int(lim.get("write_answer_at", 100000)),
+        mentor_after_thinking=int(lim.get("mentor_after_thinking", 50000)),
+        justify_within_minutes=int(lim.get("justify_within_minutes", 60)),
         test_seconds=int(lim.get("test_seconds", 120)),
         test_seconds_with_reason=int(lim.get("test_seconds_with_reason", 300)),
     )
@@ -184,13 +186,8 @@ def tier_plan_for(
             spike_max_turns=0,
             periodic_watchers=False,
             critic_stride=0,
-            max_signoff_rounds=0,
-            signoff_max_turns=0,
             escalate_turn_threshold=0,
-            escalate_signoff_fails=0,
-            signoff_effort="",
             worker_reasoning_budget=0,
-            signoff_reasoning_budget=0,
             **common_limits,
         )
     if norm == "TIER_1_FAST":
@@ -208,13 +205,8 @@ def tier_plan_for(
             spike_max_turns=0,
             periodic_watchers=False,
             critic_stride=10,
-            max_signoff_rounds=2,
-            signoff_max_turns=int(p_so_s.turns or 5),
             escalate_turn_threshold=8,
-            escalate_signoff_fails=2,
-            signoff_effort=p_so_s.effort or "low",
             worker_reasoning_budget=int(p_small.think or 16384),
-            signoff_reasoning_budget=int(p_so_s.think or 8192),
             **common_limits,
         )
     if norm == "TIER_2_STANDARD":
@@ -232,13 +224,8 @@ def tier_plan_for(
             spike_max_turns=3,
             periodic_watchers=True,
             critic_stride=10,
-            max_signoff_rounds=2,
-            signoff_max_turns=int(p_so_m.turns or 8),
             escalate_turn_threshold=0,
-            escalate_signoff_fails=2,
-            signoff_effort=p_so_m.effort or "low",
             worker_reasoning_budget=int(p_med.think or 16384),
-            signoff_reasoning_budget=int(p_so_m.think or 8192),
             **common_limits,
         )
     return TierPlan(
@@ -255,13 +242,8 @@ def tier_plan_for(
         spike_max_turns=6,
         periodic_watchers=True,
         critic_stride=10,
-        max_signoff_rounds=2,
-        signoff_max_turns=int(p_so_l.turns or 12),
         escalate_turn_threshold=0,
-        escalate_signoff_fails=0,
-        signoff_effort=p_so_l.effort or "low",
         worker_reasoning_budget=int(p_large.think or 24576),
-        signoff_reasoning_budget=int(p_so_l.think or 8192),
         **common_limits,
     )
 
@@ -465,22 +447,25 @@ async def run_task_triage(
         else:
             raw_kw = {"reasoning_effort": "low"}
         _t_kw = {k: v for k, v in raw_kw.items() if k in _sig_t}
-        res = await asyncio.to_thread(
-            chat_fn,
-            base_url,
-            model,
-            msgs,
-            [],
-            "none",
-            max_tokens,
-            180.0,
-            **_t_kw,
-        )
-        usage = res.get("usage") or {}
-        total_in = int(usage.get("prompt_tokens") or 0)
-        total_out = int(usage.get("completion_tokens") or 0)
-        total_cache = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-        raw_content = (res.get("content") or "").strip()
+        for attempt in range(2):        # an empty reply is asked for once more before the fallback tier (2026-12-24: it cost a 30 s task 6 min)
+            res = await asyncio.to_thread(
+                chat_fn,
+                base_url,
+                model,
+                msgs,
+                [],
+                "none",
+                max_tokens,
+                180.0,
+                **_t_kw,
+            )
+            usage = res.get("usage") or {}
+            total_in += int(usage.get("prompt_tokens") or 0)
+            total_out += int(usage.get("completion_tokens") or 0)
+            total_cache += int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+            raw_content = (res.get("content") or "").strip()
+            if raw_content:
+                break
     except Exception as exc:
         raw_content = f"ERROR: {exc}"
 

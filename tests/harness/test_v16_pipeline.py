@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end unit tests for v16 4-stage pipeline, upgraded Phase 0, reviewer catches, compactor ledger, and Stage 2 Sign-Off."""
+"""End-to-end unit tests for v16 4-stage pipeline, upgraded Phase 0, reviewer catches, and compactor ledger."""
 from __future__ import annotations
 
 import asyncio
@@ -38,20 +38,13 @@ class TestChunk1Upgrades(unittest.TestCase):
         self.assertFalse(crev._is_pass_only("PASS\nAll core checks verified."))
         self.assertTrue(crev._is_pass_only("PASS"))
         self.assertTrue(crev._is_pass_only("PASS."))
-        # 2. Structural role-slip only
+        # 2. Structural role-slip only (prose phrases no longer falsely drop genuine findings)
         self.assertTrue(crev._is_role_slip("<function_results>The teammate advisory is a role-play checkpoint", 0))
         self.assertFalse(crev._is_role_slip("This conflicts with my standing task so I will not abandon it.", 0))
         # 3. Metric-weakening check present in Critic prompt
         self.assertIn("silently weakened to a proxy", crev.REVIEWER_TAIL_PROMPT)
 
-    def test_signoff_verdict_and_spawn_cap(self) -> None:
-        self.assertTrue(pr.parse_signoff_verdict("SIGN_OFF_PASS\nAll 5 checks passed."))
-        self.assertTrue(pr.parse_signoff_verdict("**SIGN_OFF_PASS**"))
-        # Fail-closed: prose containing "actually no" must NOT flip SIGN_OFF_PASS to FAIL
-        self.assertTrue(pr.parse_signoff_verdict("SIGN_OFF_PASS\nRan 41 tests; there are actually no failures."))
-        self.assertFalse(pr.parse_signoff_verdict("SIGN_OFF_FAIL\nT-LAT-1 p100=8.9s > 5.0s"))
-        self.assertFalse(pr.parse_signoff_verdict(""))
-
+    def test_partner_spawn_cap(self) -> None:
         async def _check_cap() -> None:
             def ok_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=180.0):
                 return {"content": "OK report", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
@@ -89,13 +82,13 @@ class TestChunk1Upgrades(unittest.TestCase):
 
 
 class TestV16EndToEndPipeline(unittest.TestCase):
-    def test_sequential_round2_wrapup_spikes_and_stage2_fail_then_pass(self) -> None:
+    def test_sequential_round2_wrapup_spikes_and_hand_over(self) -> None:
         async def _run() -> None:
             env = FakeEnv()
             log: list[str] = []
             partner_r2_saw_worker_v2 = {"ok": False}
             wrapup_seen = {"worker": False, "partner": False, "critic": False}
-            counters = {"p0_critic": 0, "p0_worker": 0, "p0_partner": 0, "stage1": 0, "signoff": 0}
+            counters = {"p0_critic": 0, "p0_worker": 0, "p0_partner": 0, "stage1": 0}
 
             def fake_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=600.0):
                 sys_p = messages[0]["content"]
@@ -156,26 +149,6 @@ class TestV16EndToEndPipeline(unittest.TestCase):
                         "usage": {"prompt_tokens": 700, "completion_tokens": 35},
                     }
 
-                # Stage 2 Cold Independent Sign-Off (uses structured submit_verdict tool)
-                if "Independent Cold Sign-Off Verifier" in sys_p:
-                    counters["signoff"] += 1
-                    log.append(f"stage2_signoff_{counters['signoff']}")
-                    # Verify fresh eyes (zero Stage 1 <think> carryover)
-                    self.assertNotIn("stage1_secret_thought", json.dumps(messages))
-                    if counters["signoff"] == 1:
-                        return {
-                            "content": "",
-                            "finish_reason": "tool_calls",
-                            "tool_calls": [{"id": "sv1", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": "FAIL", "evidence": "T-LAT-1: p100=8.9s > 5.0s (sequential POSTs)."})}}],
-                            "usage": {"prompt_tokens": 600, "completion_tokens": 25},
-                        }
-                    return {
-                        "content": "",
-                        "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": "sv2", "type": "function", "function": {"name": "submit_verdict", "arguments": json.dumps({"verdict": "PASS", "evidence": "All tests passed: p100=2.1s <= 5.0s, 0 misses, 0 dupes."})}}],
-                        "usage": {"prompt_tokens": 600, "completion_tokens": 25},
-                    }
-
                 # Stage 1 Execution Main Worker
                 if "executing STAGE 1" in sys_p:
                     counters["stage1"] += 1
@@ -189,24 +162,7 @@ class TestV16EndToEndPipeline(unittest.TestCase):
                             "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "bash", "arguments": '{"command": "echo build"}'}}],
                             "usage": {"prompt_tokens": 1200, "completion_tokens": 30},
                         }
-                    if counters["stage1"] == 2:
-                        # Turn 2: claim done -> triggers Stage 2 Sign-Off #1 (FAIL)
-                        return {
-                            "content": "Done with v1 implementation.",
-                            "reasoning_content": "stage1_secret_thought",
-                            "finish_reason": "stop", "tool_calls": [],
-                            "usage": {"prompt_tokens": 1400, "completion_tokens": 20},
-                        }
-                    if counters["stage1"] == 3:
-                        # Turn 3: received SIGN_OFF_FAIL -> fix concurrent POSTs
-                        self.assertIn("STAGE 2 COLD INDEPENDENT SIGN-OFF — FAILED", str(last_u))
-                        return {
-                            "content": "Fixed concurrent POST pool.",
-                            "finish_reason": "tool_calls",
-                            "tool_calls": [{"id": "t3", "type": "function", "function": {"name": "bash", "arguments": '{"command": "echo fix_p99"}'}}],
-                            "usage": {"prompt_tokens": 1800, "completion_tokens": 30},
-                        }
-                    # Turn 4: claim done again -> triggers Stage 2 Sign-Off #2 (PASS) -> ships immediately!
+                    # Turn 2: hand-over; the run ends here
                     return {
                         "content": "Fixed and verified p100=2.1s.",
                         "finish_reason": "stop", "tool_calls": [],
@@ -229,23 +185,18 @@ class TestV16EndToEndPipeline(unittest.TestCase):
                     phase0_max_recon=2,
                     phase0_max_revise=1,
                     spike_max_turns=2,
-                    max_signoff_rounds=2,
-                    signoff_max_turns=3,
                 )
                 self.assertTrue(out["phase0"].agreed)
                 self.assertEqual(out["phase0"].rounds_used, 2)
                 self.assertTrue(partner_r2_saw_worker_v2["ok"], "Round 2 must be sequential (Partner sees Worker v2)")
                 self.assertTrue(all(wrapup_seen.values()), f"Final wrap-up notice missing: {wrapup_seen}")
                 self.assertEqual(out["spikes"].verdict, "SPIKES_GO")
-                self.assertEqual(len(out["signoff_history"]), 2)
-                self.assertFalse(out["signoff_history"][0]["passed"])
-                self.assertTrue(out["signoff_history"][1]["passed"])
+                self.assertTrue(out["finished"])
+                self.assertEqual(counters["stage1"], 2)
                 # Verify trace & durable files written
                 tr = json.loads((logs_dir / "shockwave_trace.json").read_text())
-                self.assertEqual(tr["version"], "0.16.6-hardened")
+                self.assertEqual(tr["version"], v16.VERSION)
                 self.assertTrue((logs_dir / "phase0" / "SETTLED_FACTS.md").exists())
-                self.assertTrue((logs_dir / "partner_signoff_1.json").exists())
-                self.assertTrue((logs_dir / "partner_signoff_2.json").exists())
 
         asyncio.run(_run())
 
