@@ -56,7 +56,9 @@ For 86 of the 198 science questions the time is estimated from the number of tok
 
 ### Everyday coding: Exercism Polyglot
 
-225 exercises in six languages, with real compilers and test suites. This is closer to daily work than contest problems. These runs are from December 14 to 22 and use only Shockwave's simple edit-and-test loop.
+225 exercises in six languages, with real compilers and test suites. This is closer to daily work than contest problems.
+
+**We have not rerun this test with the latest version of Shockwave (0.21.1).** The results below are from December 14 to 22 and earlier versions. They use only the simple edit-and-test loop, without the plan, the critic and the mentor.
 
 | System | Solved |
 |---|---:|

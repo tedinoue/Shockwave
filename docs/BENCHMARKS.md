@@ -80,6 +80,8 @@ Tested whether disabling thinking (`enable_thinking=False, temperature=1.0`) on 
 
 ## 3. Exercism Polyglot (225 Multi-Language Problems)
 
+> **Not rerun with the latest version.** These results are from December 14 to 22, 2026, and earlier versions of Shockwave. We have not repeated the test with 0.21.1.
+
 > **Harness scope:** Polyglot 225 ran on Shockwave's lean Tier-1 prospective tool loop (`tier1_runner.py`, `4` Docker test runs max) **without** Phase 0 spec alignment, Stage 0.5 spikes, cached Critic/Mentor watchers, or Cold Independent Sign-Off—because Exercism already supplies a live hidden Docker test suite. Mistral-5 used our `v16.5` `shockwave_models.toml` budgets (`8K` Turn 1 `low`, `16K` Turn 2+ `high`, `temp = 1.0`, `verify_gate = "off"`), whereas Qwen4's Dec 14 run used `temp = 0.5` and `32K` on every turn (so the `-58.5%` token drop reflects both `v16.5` tuning and the model).
 
 ![Mistral-5 Nano MXFP4 Complete Scorecard](mistral5_nano_shockwave_scorecard.png)
