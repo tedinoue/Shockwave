@@ -89,7 +89,7 @@ All scores count what the tests and answer keys of the benchmarks say. We did no
 - `GPQA 087` (symmetry of a molecule): we find no right option. The model's answer was wrong as well.
 - `GPQA 043` (genomics), `070` (drug design) and `119` (choice of reagents): matters of judgment, or two workable answers.
 
-Our copy of the science answers matches the public dataset on all 198 questions, so the doubt is about the dataset and not about our copy. The reasons and the programs we used to check are in [benchmarks/432](benchmarks/432/README.md#doubtful-and-wrong-scoring). Every system in the tables was graded with the same tests, so these faults affect all of them.
+Our copy of the science answers matches the public dataset on all 198 questions, so the doubt is about the dataset and not about our copy. More on these cases, and the programs we used to check them, are in [benchmarks/432](benchmarks/432/README.md#doubtful-and-wrong-scoring). Every system in the tables was graded with the same tests, so these faults affect all of them.
 
 ## How it works
 
