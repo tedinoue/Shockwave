@@ -136,11 +136,16 @@ Shockwave has two parts that work together or alone.
 - **The mentor** judges progress and offers a new idea when the coder is stuck. It can end a run that is going nowhere, but only if a second look agrees. In the exam it never came to that.
 - **Five rules** bind the coder in the two upper lanes. Among them: justify a method before testing it, treat time limits as binding, and hand over unfinished work as "unresolved" instead of calling it done. The model does not always follow them.
 
+### Agent mode: it can ask, and the job goes on
+
+Shockwave can be the coder in your own agent setup. Your agent gives it a job. Where a sentence can be read two ways, Shockwave can build the likelier reading and send back the finished work together with a question. It does not catch every such sentence. The question is structured data: the sentence, a concrete case, and what each reading would give. Your agent answers, or asks for a change, and the same job goes on with the same conversation and files. A person in a chat can do the same.
+
+Agent mode is new in 0.22.0 and off by default. **[The guide](docs/AGENT_MODE.md)** covers the interface, our results so far and the limits, and [examples/agent_mode.py](examples/agent_mode.py) is a complete program to start from.
+
 ### New in 0.22.0
 
 - **The critic judges the code against the words of the task,** no longer mainly against the coder's own plan. If the critic says "pass" without having thought, it is asked once more, with the plan out of sight.
-- **The coder can ask.** If somebody can answer (`may_ask`), the coder may put a question about a sentence with two readings, and says in its report that the question is open.
-- **A finished job can go on** with the next message (`go_on`), in the same conversation.
+- **Agent mode:** the coder can ask the agent or person who gave the job (`may_ask`), and a finished job can go on with their next message (`go_on`). [More](docs/AGENT_MODE.md)
 - **Your own test comes first.** If you give a test (`hand_over_test`), it runs as soon as the coder hands over, and the coder writes no second set of tests that guesses at yours.
 - **A notebook for long work.** The coder writes down what it has learned, and a second reader checks the entries. "Held in the tests so far" and "proven" are different marks.
 - **The memory is no longer cleared while changed files exist** in a project.
@@ -199,6 +204,7 @@ python3 -m unittest discover -s tests
 ## More
 
 - [AGENTS.md](AGENTS.md): how a coding agent should use Shockwave (MCP tools, HTTP, command line)
+- [docs/AGENT_MODE.md](docs/AGENT_MODE.md): questions from the coder, answers from your agent, and jobs that go on
 - [docs/MODEL_SETTINGS_GUIDE.md](docs/MODEL_SETTINGS_GUIDE.md): every setting explained, and how to add a model
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md): older results, Mistral-5 Nano, Exercism Polyglot
 
