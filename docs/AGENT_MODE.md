@@ -6,11 +6,50 @@ Most coding jobs are not settled in one message. Whoever gives the job leaves so
 2. Where a sentence of the job can be read two ways, Shockwave's coder **asks**. It normally goes on with the likelier reading, so your agent gets finished work and the question together.
 3. Your agent **answers**, or asks for a change, and **the same job goes on**: same conversation, same files, no new planning.
 
-New in 0.22.0. It is off unless you switch it on, because in a benchmark nobody can answer.
+New in 0.22.0. The MCP tools have it switched on. In Python it is off unless you ask for it, because in a benchmark nobody can answer.
 
-## Switching it on
+## Over MCP
 
-Agent mode is two arguments of `run_v16_pipeline` in `shockwave/harness/tbench_shockwave_agent_v16.py`:
+Any agent that speaks MCP can use agent mode through four tools of `shockwave/mcp_server.py`:
+
+| Tool | What it does |
+|---|---|
+| `shockwave_start(task, repo_dir, test_cmd, allowed_paths)` | starts a job and returns at once with a `job_id` and a `notify` command |
+| `shockwave_result(job_id)` | the state of the job, the coder's report, its questions, and the files it changed |
+| `shockwave_continue(job_id, message)` | the job goes on with your answer or your next wish, under a **new** `job_id` |
+| `shockwave_cancel(job_id)` | ends the job |
+
+Set it up with three environment variables for the server. The machine needs Docker, and the image needs `bash`, `tar`, and whatever your project and its tests use:
+
+```json
+{
+  "mcpServers": {
+    "shockwave": {
+      "command": "python3",
+      "args": ["/path/to/Shockwave/shockwave/mcp_server.py"],
+      "env": {
+        "SHOCKWAVE_JOBS_BASE_URL": "http://127.0.0.1:8091",
+        "SHOCKWAVE_JOBS_IMAGE": "your-image",
+        "SHOCKWAVE_JOBS_MODEL": "your-model"
+      }
+    }
+  }
+}
+```
+
+The server needs the Python package `mcp`. Without `SHOCKWAVE_JOBS_MODEL`, the model server is asked. Jobs are kept in `~/.cache/shockwave_jobs`; `SHOCKWAVE_JOBS_DIR` changes that. Nothing is deleted there by itself.
+
+**How your agent learns that a job has ended.** Coding can take minutes or hours, so no call waits for it. Run the `notify` command in the background: it ends when the job ends and prints the result. An agent without a shell asks `shockwave_result` again later. It can also pass `wait_s`, but that call then holds the agent.
+
+**The five states:** `running`; `done` (it may still have questions); `needs_answer` (the coder stopped to ask); `not_good` (with a `reason`); `cancelled`.
+
+**When your files change.** The job works on a copy in a container without a network. Changes come into your project only if the coder finished, your `test_cmd` passes on the final files, every changed file lies inside `allowed_paths`, and nobody changed the same files in the meantime. Otherwise your project stays as it was, and `reason` names a diff. Files that git ignores and links made in the container are never brought in. Nothing is committed: read the change as you would read a colleague's.
+
+The same jobs work from a shell: `python3 shockwave/jobs.py start "..." /path/to/project --test-cmd "..."`, then `result`, `wait`, `continue` and `cancel`.
+
+## From Python
+
+Underneath, agent mode is two arguments of `run_v16_pipeline` in `shockwave/harness/tbench_shockwave_agent_v16.py`:
 
 | Argument | What it does |
 |---|---|
@@ -110,5 +149,6 @@ These are small numbers. Read the result as you would read a colleague's work, w
 ## Limits
 
 - **The coder decides whether to wait.** If your job says "wait for my answer", it may still go on with the likelier reading.
-- **Agent mode is a Python interface for now.** The MCP tool `spark_code` and `run_coding_task` use the simple edit-and-test loop and cannot ask.
+- **Not every entry can ask.** The MCP tool `spark_code` and `run_coding_task` use the simple edit-and-test loop, without questions.
+- **The container gets a copy of the whole project folder** except `.git`, so files with secrets in it are visible to the coder. Keep them outside, or give it a clean checkout.
 - **It is not a security boundary.** The answer goes to the model as a message. If your agent passes on text from strangers, the coder reads that too.

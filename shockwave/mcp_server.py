@@ -31,6 +31,7 @@ if HERE not in sys.path:
 
 import client as sc  # noqa: E402
 import coding as sc_coding  # noqa: E402
+import jobs as sw_jobs  # noqa: E402
 
 VERIFY_SYSTEM_PROMPT = (
     "You are a rigorous technical verifier and adversarial reviewer. "
@@ -336,6 +337,8 @@ def build_mcp_server():
     ) -> dict[str, Any]:
         """Run a bounded Shockwave coding loop in `repo_dir` (Chunk 4: v2.3/v2.4 household promotion).
 
+        For work that takes long or may need a question, prefer shockwave_start, which runs the job in the background and can stop to ask.
+
         Zero caller model/gear/budget picking: all engine controls (1M unpruned context,
         preserve_reasoning=True, finish=length recovery, tool_choice='none' KV-preserving final wrap,
         failure-only PAH reset, container portability gate, 2 MB degenerate-log cap, HYPOTHESIS ONLY
@@ -358,6 +361,66 @@ def build_mcp_server():
             verify=verify,
             return_thinking=return_thinking,
         )
+
+    @mcp.tool()
+    async def shockwave_start(
+        task: str,
+        repo_dir: str,
+        test_cmd: str = "",
+        allowed_paths: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Start a Shockwave coding job in the background. This call returns at once, with a `job_id` and a `notify` command; it does not wait for the work.
+
+        The job runs in its own process in a container on a copy of `repo_dir`, and goes on even if you stop calling.
+        Run the returned `notify` command in the background, or ask again later with shockwave_result.
+        The project's own files are only changed if the work finished, the test passed, and nothing in the project
+        changed in the meantime.
+
+        Args:
+            task: The coding job, in plain words. The coder may stop and ask a question about it.
+            repo_dir: Absolute path to the project the job works on.
+            test_cmd: Optional shell test command run inside the container; empty accepts the work, other output goes back to the coder.
+            allowed_paths: Optional list of relative files or directory prefixes the job may change.
+        """
+        return await asyncio.to_thread(sw_jobs.start, task, repo_dir, test_cmd, allowed_paths)
+
+    @mcp.tool()
+    async def shockwave_result(job_id: str, wait_s: float = 0) -> dict[str, Any]:
+        """Read the result of a Shockwave background job started with shockwave_start.
+
+        The result's `state` is one of: running, done, needs_answer, not_good, cancelled.
+        `report` is the coder's closing message; `questions` are questions the coder asked (they may come
+        with finished work: `done` does not mean there are no questions); `files` are the project files the
+        job changed; `reason` says why a job is not_good.
+
+        Args:
+            job_id: The id shockwave_start returned.
+            wait_s: How long this call may hold you. 0 (default) returns at once, possibly with state "running";
+                    a positive value holds the caller until the job has ended or that many seconds pass.
+        """
+        return await asyncio.to_thread(sw_jobs.result, job_id, wait_s)
+
+    @mcp.tool()
+    async def shockwave_continue(job_id: str, message: str) -> dict[str, Any]:
+        """Let an ended Shockwave job go on with your next message: an answer to its questions, or a change to ask for.
+
+        The same conversation and files go on; this call returns at once and gives a NEW job id, which the
+        new result must be read under. Only a job that has ended can be continued, and each job only once.
+
+        Args:
+            job_id: The id of the ended job to continue.
+            message: Your answer to the job's questions, or what to change.
+        """
+        return await asyncio.to_thread(sw_jobs.continue_job, job_id, message)
+
+    @mcp.tool()
+    async def shockwave_cancel(job_id: str) -> dict[str, Any]:
+        """Cancel a Shockwave background job: its worker, everything it started, and its container are ended.
+
+        Args:
+            job_id: The id shockwave_start returned.
+        """
+        return await asyncio.to_thread(sw_jobs.cancel, job_id)
 
     return mcp
 

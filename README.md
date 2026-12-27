@@ -140,7 +140,7 @@ Shockwave has two parts that work together or alone.
 
 Shockwave can be the coder in your own agent setup. Your agent gives it a job. Where a sentence can be read two ways, Shockwave can build the likelier reading and send back the finished work together with a question. It does not catch every such sentence. The question is structured data: the sentence, a concrete case, and what each reading would give. Your agent answers, or asks for a change, and the same job goes on with the same conversation and files. A person in a chat can do the same.
 
-Agent mode is new in 0.22.0 and off by default. **[The guide](docs/AGENT_MODE.md)** covers the interface, our results so far and the limits, and [examples/agent_mode.py](examples/agent_mode.py) is a complete program to start from.
+Agents reach it through four MCP tools: start a job, read its result and questions, continue it, cancel it. Python programs can call it directly. **[The guide](docs/AGENT_MODE.md)** covers the setup, our results so far and the limits, and [examples/agent_mode.py](examples/agent_mode.py) is a complete program to start from.
 
 ### New in 0.22.0
 

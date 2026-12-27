@@ -59,9 +59,11 @@ python3 shockwave/mcp_server.py --cli check path/to/file.py --intent "Verify inp
 python3 shockwave/mcp_server.py --cli code "Fix edge case X" --repo-dir /abs/path/to/repo --test-cmd "pytest -q" --allowed-paths path/to/file.py
 ```
 
-### D. Agent Mode (Python): Shockwave Asks, You Answer, the Job Goes On
+### D. Agent Mode: Shockwave Asks, You Answer, the Job Goes On
 
-Call `run_v16_pipeline(..., may_ask=True)` and read `result["questions"]`. Each question names the sentence, a concrete case, the readings, and the one that was built. If the built reading is wrong, continue the same job with `go_on`. Never treat a question as answered because the work is finished. Interface and limits: [docs/AGENT_MODE.md](docs/AGENT_MODE.md); complete program: [examples/agent_mode.py](examples/agent_mode.py).
+Over MCP: `shockwave_start` returns at once with a `job_id` and a `notify` command. Run `notify` in the background, then read `shockwave_result`. Answer questions or ask for changes with `shockwave_continue`, and use the new `job_id` it returns. From Python: `run_v16_pipeline(..., may_ask=True)` and `result["questions"]`.
+
+Each question names the sentence, a concrete case, the readings, and the one that was built. If the built reading is wrong, continue the same job with your answer. Never treat a question as answered because the work is finished. Interface and limits: [docs/AGENT_MODE.md](docs/AGENT_MODE.md); complete program: [examples/agent_mode.py](examples/agent_mode.py).
 
 ## 3. Delegate Work Well
 
