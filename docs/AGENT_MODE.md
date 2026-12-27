@@ -38,7 +38,7 @@ Set it up with environment variables for the MCP server. The machine needs Docke
 }
 ```
 
-The server needs the Python package `mcp`, and the four tools need Linux or macOS. `SHOCKWAVE_JOBS_BASE_URL` is the address of your model server itself. `SHOCKWAVE_URL` is the address of the Shockwave router, which the other tools of this server (`spark_ask` and so on) use; agent mode does not need it. Without `SHOCKWAVE_JOBS_MODEL`, the model server is asked. Jobs are kept in `~/.cache/shockwave_jobs`; `SHOCKWAVE_JOBS_DIR` changes that. Nothing is deleted there by itself.
+The server needs the Python package `mcp`, and the four tools need Linux or macOS. (Full jobs were run on Linux. On macOS we have run only the tests, which need neither Docker nor a model.) `SHOCKWAVE_JOBS_BASE_URL` is the address of your model server itself. `SHOCKWAVE_URL` is the address of the Shockwave router, which the other tools of this server (`spark_ask` and so on) use; agent mode does not need it. Without `SHOCKWAVE_JOBS_MODEL`, the model server is asked. Jobs are kept in `~/.cache/shockwave_jobs`; `SHOCKWAVE_JOBS_DIR` changes that. Nothing is deleted there by itself.
 
 **How your agent learns that a job has ended.** Coding can take minutes or hours, so no call waits for it. Run the `notify` command in the background: it ends when the job ends and prints the result. An agent without a shell asks `shockwave_result` again later. It can also pass `wait_s`, but that call then holds the agent.
 

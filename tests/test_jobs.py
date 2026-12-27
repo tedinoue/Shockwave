@@ -250,11 +250,6 @@ def repo_manifest(repo: Path) -> dict:
     return out
 
 
-def proc_ticks(pid: int) -> int:
-    text = Path(f"/proc/{pid}/stat").read_text()
-    return int(text[text.rfind(")") + 1:].split()[19])
-
-
 # ---------------------------------------------------------------- rule 0: no mcp
 
 def test_r0_no_mcp_import():
@@ -368,7 +363,7 @@ def test_r4_pid_reuse_does_not_count_as_worker(env):
         jdir.mkdir(parents=True)
         (jdir / "spec.json").write_text(json.dumps({
             "job_id": job_id, "repo_dir": str(env["repo"]),
-            "pid": sleeper.pid, "ticks": proc_ticks(sleeper.pid) + 12345}))   # the pid, but not this process
+            "pid": sleeper.pid, "ticks": "another start time"}))   # the pid, but not this process
         res = jobs.result(job_id)
         assert res["state"] == "not_good", f"a recycled pid counted as the worker: {res}"
         assert "worker died" in res["reason"]
@@ -376,7 +371,7 @@ def test_r4_pid_reuse_does_not_count_as_worker(env):
         # control: the very same pid with the very same start ticks is the worker
         (jdir / "spec.json").write_text(json.dumps({
             "job_id": job_id, "repo_dir": str(env["repo"]),
-            "pid": sleeper.pid, "ticks": proc_ticks(sleeper.pid)}))
+            "pid": sleeper.pid, "ticks": jobs._proc_ticks(sleeper.pid)}))
         assert jobs.result(job_id)["state"] == "running"
     finally:
         sleeper.kill()
@@ -922,14 +917,14 @@ def test_what_the_project_ignores_stays_out(env):
 
 def test_a_link_from_the_container_never_reads_or_writes_the_host(env):
     secret = env["tmp"] / "secret.txt"
-    secret.write_text("private")
+    secret.write_text("topsecretword")
     behavior(env, link={"notes.txt": str(secret)})
     job = start_job(env)["job_id"]
     done = poll_result(job)
     assert done["state"] == "not_good" and "notes.txt" in done["reason"]
     assert not (env["repo"] / "notes.txt").exists()
     kept = [f for f in (env["dir"] / job).rglob("*") if f.is_file() and not f.is_symlink() and "container" not in f.parts]
-    assert not [f for f in kept if b"private" in f.read_bytes()]
+    assert not [f for f in kept if b"topsecretword" in f.read_bytes()]
 
 
 def test_unpacking_does_not_write_through_a_link(tmp_path):
