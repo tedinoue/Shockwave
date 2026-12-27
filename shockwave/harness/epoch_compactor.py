@@ -31,7 +31,7 @@ RELAY_NOTEBOOK_PROMPT = (
     "[CONTEXT RELAY — DO NOT CALL TOOLS]\n"
     "Your context is approaching the relay threshold for this engine. "
     "Before we relay cleanly into a fresh context window (preserving your task instructions "
-    "and your last 3 exchanges verbatim), write a concise, high-signal Relay Notebook for your "
+    "and your last 3 exchanges verbatim), write concise, high-signal Relay Notes for your "
     "next self so zero verified knowledge is lost. Include exactly these 4 short sections:\n"
     "1. **Verified Facts & Workspace Files on Disk** (exact file paths, working scripts, verified invariants)\n"
     "2. **Current Best & Exact Metrics** (what passes right now, exact numbers/errors)\n"
@@ -145,12 +145,14 @@ def apply_relay_compaction(
     reason: str = "token_seam",
     notebook_path: str = "/tmp/shockwave_notebook.md",
     pinned_ledger: str = "",
+    kept_notebook: str = "",
     config: RelayCompactionConfig = RelayCompactionConfig(),
 ) -> tuple[list[dict[str, Any]], CompactionReport]:
     """Reset `messages` cleanly to [system, first_user, relay_handoff, ...last_K_exchanges].
 
     Never mutates `messages` in place. `pinned_ledger` (if provided) carries forward
     verified Stage 0.5 / partner settled facts verbatim across every relay seam.
+    `kept_notebook` is the coder's notebook (notebook.py), word for word and never shortened.
     """
     est_before = estimate_tokens(messages, config.chars_per_token)
     new_epoch = epoch + 1
@@ -185,11 +187,12 @@ def apply_relay_compaction(
         "role": "user",
         "content": (
             f"[RELAY HANDOFF — Epoch {new_epoch} | Prior context {last_prompt_tokens:,} tokens compacted]\n"
-            f"Your Relay Notebook (also saved at `{notebook_path}`) carries forward your verified state. "
+            f"Your Relay Notes (also saved at `{notebook_path}`) carry forward your verified state. "
             f"Your last {config.keep_recent_exchanges} exchanges follow verbatim. Continue directly from "
             f"your Immediate Next Step — do not re-do already-verified work.\n\n"
             f"{nb_clean}"
-            f"{ledger_block}"
+            + (f"\n\n### YOUR NOTEBOOK, WORD FOR WORD (tool `notebook`)\n{kept_notebook}" if kept_notebook else "")
+            + ledger_block
         ),
     }
 

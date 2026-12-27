@@ -91,6 +91,14 @@ _CRITIC_WHY = (
     "scheduled for later. Plain building with no method to argue passes this point."
 )
 
+# 2026-12-25: a task said "keep it small: about 350 to 450 lines". Told to commit to the strictest reading, the plan made it a hard limit, and the coder
+# shortened a finished program for twenty turns instead of testing it. With the wish put back into the plan it went to the tests at once (2 of 2 replays).
+_TASKS_OWN_WORDS = (
+    "Be neither weaker nor stricter than the task. What it says the program does, takes or returns is a requirement, also when it says \"should\". "
+    "A loose wish about size or style (\"keep it small\", \"about so long\", \"if possible\") stays a wish and never decides pass or fail. "
+    "A limit or a count that the task does not state is your own suggestion: call it that. If the task says nothing about input size, speed or load, plan no test of speed, recursion limits or huge inputs; small nested cases that test correctness stay."
+)
+
 PHASE0_WORKER_SYSTEM = (
     "You are the Lead Engineer entering PHASE 0 (Pre-Coding Specification).\n"
     "NO PROGRAMMING IS ALLOWED IN THIS PHASE. Your ONLY deliverable is a crisp, complete `PROJECT_SPEC.md` "
@@ -115,7 +123,7 @@ PHASE0_WORKER_SYSTEM = (
     "   - **3. Quantitative, Performance & Durability Contracts:** quote EVERY latency, accuracy, tolerance, scale, "
     "concurrency, restart, or clean-state phrase VERBATIM from the task description, and commit to the strictest "
     "full-set / tail semantics (e.g., per-item tail/p99 and max, all outputs, production multi-worker config — "
-    "never weaken a requirement to first-item, average, or single-instance).\n"
+    "never weaken a requirement to first-item, average, or single-instance). " + _TASKS_OWN_WORDS + "\n"
     "   - **4. Source & Assumption Ledger:** compact table listing every load-bearing equation/rule/contract with "
     "its provenance tag (`[VERIFIED]`, `[DERIVED]`, or `[ASSUMED — UNVERIFIED]`), blast radius, and check.\n"
     "   - **5. Verified Environment & Architecture Plan:** concrete facts read from the repo/configs and your "
@@ -137,7 +145,8 @@ PHASE0_WORKER_COMPACT_SYSTEM = (
     "quantitative/tolerance/performance phrase verbatim — never weaken it).\n"
     "3. **Provenance & Risks:** tag any non-obvious rule `[VERIFIED: <src>]`, `[DERIVED]`, or "
     "`[ASSUMED — UNVERIFIED: <reason>]` (only list a Stage 0.5 probe if a genuine `[ASSUMED]` blocker exists).\n"
-    "4. " + _PLAN_WHY + " (Not counted in the length ceiling.)"
+    "4. " + _PLAN_WHY + " (Not counted in the length ceiling.)\n"
+    + _TASKS_OWN_WORDS
 )
 
 PHASE0_PARTNER_SYSTEM = (
@@ -161,7 +170,7 @@ PHASE0_PARTNER_SYSTEM = (
     "   - **2. Strict Pass/Fail Metrics (Anti-Weakening):** quote every quantitative/SLA/accuracy/durability phrase "
     "from the task description, specify the exact strict metric to measure (e.g., full-distribution tail/p99 & max "
     "across every event/item, exact bit/value equality on all records, full problem scale), and explicitly list "
-    "weakened proxies (e.g., time-to-first-event only, mean only, toy subset only) that MUST NOT count as passing.\n"
+    "weakened proxies (e.g., time-to-first-event only, mean only, toy subset only) that MUST NOT count as passing. " + _TASKS_OWN_WORDS + "\n"
     "   - **3. Independent Oracle & Ground-Truth Strategy (Anti-Circularity):** explain how expected answers are "
     "derived independently of the implementation (real reference binaries/compilers/specs, analytical or brute-force "
     "small-N oracles, limiting-case invariants, clean-state/fresh-container checks) with provenance tags.\n"
@@ -180,7 +189,7 @@ PHASE0_PARTNER_COMPACT_SYSTEM = (
     "1. **Pass/Fail Acceptance Checks:** exact assertions mapped to the task (preserve every strict metric verbatim).\n"
     "2. **Independent Oracle & Top 5 Adversarial Edge Cases:** non-circular ground truth (reference/small-N/exact "
     "invariants) + the 5 nastiest inputs that could break a naive implementation (tag rules `[VERIFIED]`/`[DERIVED]`/`[ASSUMED]`).\n"
-    "Do NOT invent speculative scope or hand-typed arithmetic that isn't machine-verified."
+    "Do NOT invent speculative scope or hand-typed arithmetic that isn't machine-verified. " + _TASKS_OWN_WORDS
 )
 
 PHASE0_CRITIC_VERDICT_TOOL: list[dict[str, Any]] = [
@@ -229,7 +238,7 @@ PHASE0_CRITIC_SYSTEM = (
     "2. **Metric Weakening / Proxy Substitution:** Compare EVERY quantitative, SLA, tolerance, accuracy, durability, "
     "or scale phrase in the Task Instruction word-for-word against BOTH specs. Flag any weakening (e.g., all items / "
     "tail p99 weakened to first-item or mean; production multi-worker config weakened to single-worker; fresh container "
-    "weakened to warm state).\n"
+    "weakened to warm state). Flag the opposite too: a wish of the task turned into a hard limit.\n"
     "3. **Oracle Circularity & Shared-Assumption Traps:** Could a subtly wrong implementation still pass every test "
     "in `TEST_SPEC.md` because both specs share an unverified assumption, reuse the same formula/code, or omit an "
     "independent ground-truth check?\n"
@@ -257,7 +266,7 @@ PHASE0_CRITIC_COMPACT_SYSTEM = (
     "IMPORTANT: NO programming or command execution is allowed in Phase 0; any check scheduled for Stage 0.5/1/2 "
     "counts as resolved for Phase 0 — NEVER block because a spike has not run yet.\n"
     "Audit BOTH compact specs strictly for REAL ZERO-SCORE BUGS ONLY:\n"
-    "1. Missing explicit task requirement or weakened hard metric.\n"
+    "1. Missing explicit task requirement or weakened hard metric, or a wish of the task turned into a hard limit.\n"
     "2. Spec-vs-test contradiction or wrong-answer/circular oracle.\n"
     "3. Unverified external formula asserted as fact (never overrule from unverified memory — require `[ASSUMED]` + `[DERIVED]` check).\n"
     "4. " + _CRITIC_WHY + "\n"
@@ -351,7 +360,8 @@ def parse_spike_verdict(text: str) -> str:
         return "SPIKES_PIVOT"
     if "SPIKES_GO" in first:
         return "SPIKES_GO"
-    return "SPIKES_UNKNOWN"
+    alone = {ln for ln in lines if ln in ("SPIKES_GO", "SPIKES_PIVOT", "SPIKES_INFEASIBLE")}      # a sentence before the title (java/sgf-parsing, 2026-12-25): the word on a line of its own counts
+    return alone.pop() if len(alone) == 1 else "SPIKES_UNKNOWN"
 
 
 def parse_critic_verdict(text: str) -> bool:
@@ -670,6 +680,36 @@ async def _run_critic_round(
     stats.wall_s = round(time.monotonic() - t0, 2)
     agreed = agreed_from_tool if agreed_from_tool is not None else parse_critic_verdict(critic_text)
     return critic_text, agreed, same_blockers, stats
+
+
+PLAN_FOR_A_CALLER_WITH_TESTS = (
+    "\n\nThe caller has the real tests and runs them as soon as the work is handed over. So plan no tests. Settle the method, and what exactly comes in and goes out: "
+    "the names, types and messages in the files are evidence for that."
+)
+
+
+async def run_plan_only(
+    *, instruction: str, environment: Any, base_url: str, model: str, chat_fn: Callable[..., dict[str, Any]], logs_dir: Path, max_recon_turns: int = 3, max_tokens: int = 8192,
+    reasoning_effort: str | None = None, reasoning_budget_tokens: int | None = None,
+) -> Phase0Result:
+    """The compact project plan alone, for a caller with tests of its own. A test plan written beside it guessed at tests that exist: in rust/book-store (2026-12-26) it read the
+    input wrongly, the project plan rightly, and the critic had them agree on the wrong reading."""
+    t0 = time.monotonic()
+    p0_dir = logs_dir / "phase0"
+    p0_dir.mkdir(parents=True, exist_ok=True)
+    snapshot, before = await asyncio.gather(_collect_repo_snapshot(environment), _snapshot_workspace_files(environment))
+    messages = [
+        {"role": "system", "content": PHASE0_WORKER_COMPACT_SYSTEM + PLAN_FOR_A_CALLER_WITH_TESTS},
+        {"role": "user", "content": f"## TASK INSTRUCTION\n{instruction}\n\n## REPO FILE LAYOUT (read-only snapshot)\n{snapshot}\n\n"
+                                    "Read what you need of the project files (NEVER edit files), then stop calling tools and write `PROJECT_SPEC.md`."},
+    ]
+    spec, st = await _run_spec_author_round(role_label="worker", doc_name="PROJECT_SPEC.md", messages=messages, environment=environment, base_url=base_url, model=model, chat_fn=chat_fn,
+                                            max_turns=max_recon_turns, max_tokens=max_tokens, reasoning_effort=reasoning_effort, reasoning_budget_tokens=reasoning_budget_tokens)
+    after = await _snapshot_workspace_files(environment)
+    changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+    (p0_dir / "PROJECT_SPEC.md").write_text(spec)
+    return Phase0Result(agreed=bool(spec.strip()), rounds_used=1, max_rounds=1, project_spec=spec, test_spec="", critic_final="", repo_snapshot=snapshot, workspace_clean=not changed,
+                        modified_paths=changed, wall_s=round(time.monotonic() - t0, 2), total_in=st.total_in, total_out=st.total_out, total_cache=st.total_cache)
 
 
 async def run_phase0_spec_gate(

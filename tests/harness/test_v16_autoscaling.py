@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"), str(Path(__file__).resolve().parent)]
 import task_triage as tt
 import tbench_shockwave_agent_v16 as v16
 
@@ -375,7 +375,7 @@ class TestAutoScalingPipelines(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_review_hardening_and_explicit_effort_ladder(self) -> None:
+    def test_pons_review_hardening_and_explicit_effort_ladder(self) -> None:
         import phase0_spec_gate as p0
         import second_brain_gate as sbg
         import deterministic_baseline_a2 as a2
@@ -388,6 +388,9 @@ class TestAutoScalingPipelines(unittest.TestCase):
             self.assertEqual(p0.parse_spike_verdict(title + "SPIKES_GO\nall good"), "SPIKES_GO")      # 2026-12-24: titles were counted as errors
             self.assertEqual(p0.parse_spike_verdict(title), "SPIKES_UNKNOWN")
         self.assertEqual(p0.parse_spike_verdict("SPIKES_GO (nothing infeasible)\nfacts"), "SPIKES_GO")
+        self.assertEqual(p0.parse_spike_verdict("All required spikes are complete. Final report:\n\n# SETTLED_FACTS.md\n\nSPIKES_GO\n\n## Facts"), "SPIKES_GO")
+        self.assertEqual(p0.parse_spike_verdict("The line is SPIKES_GO or\nSPIKES_PIVOT\nor\nSPIKES_GO"), "SPIKES_GO")      # the first line names it
+        self.assertEqual(p0.parse_spike_verdict("One of these:\nSPIKES_PIVOT\nSPIKES_GO"), "SPIKES_UNKNOWN")
         self.assertEqual(p0.parse_spike_verdict("SPIKES_PIVOT\nchange approach"), "SPIKES_PIVOT")
         self.assertEqual(p0.parse_spike_verdict("SPIKES_INFEASIBLE\nblocked"), "SPIKES_INFEASIBLE")
 

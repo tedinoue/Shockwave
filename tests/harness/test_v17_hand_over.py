@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[2] / "shockwave" / "harness"
 sys.path.insert(0, str(HERE))
 import task_triage as tt
 import tbench_shockwave_agent_v16 as v16
@@ -195,7 +195,7 @@ class TestBrokenReply(unittest.TestCase):
         self.assertEqual(self.ask({"content": "half"}, {"content": "whole", "usage": USAGE})[1], 2)
 
     def test_three_broken_replies_raise_an_oserror(self) -> None:
-        with self.assertRaises(OSError) as e:       # the calling program waits for the engine on an OSError
+        with self.assertRaises(OSError) as e:       # the caller waits for the engine on an OSError
             self.ask({})
         self.assertIn("broken off", str(e.exception))
 
@@ -285,9 +285,9 @@ class TestNothingChangedInARealContainer(unittest.TestCase):
 class TestNoFinalCheck(unittest.TestCase):
     def test_no_sign_off_in_the_code(self) -> None:
         """2026-12-24: "scrap the sign-off and note it so we don't add something like this back in unless the utility can
-        definitively be proven." """
+        definitively be proven." If you are here because this failed, read ../shockwave-coding-mode-spec.md, "Scrapped: the cold sign-off"."""
         for name in ("tbench_shockwave_agent_v16.py", "partner_runner.py", "task_triage.py", "model_settings.py", "phase0_spec_gate.py", "unified_432_runner.py"):
-            text = (Path(__file__).resolve().parents[2] / "shockwave" / "harness" / name).read_text().lower()
+            text = (HERE / name).read_text().lower()
             for word in ("signoff", "sign_off", "cold independent", "cold adversarial"):
                 self.assertNotIn(word, text, name)
 

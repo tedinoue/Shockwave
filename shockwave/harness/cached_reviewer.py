@@ -32,12 +32,14 @@ REVIEWER_TAIL_PROMPT = (
     "whenever a universal or tail requirement ('all items', 'notifications arrive within 5s', 'under load') has "
     "been silently weakened to a proxy (e.g., 'first notification < 5s', 'average', 'single case').\n"
     "2. **Untested spec regimes:** Name any valid input regime, size, boundary, or degenerate case allowed by "
-    "the task specification that tests never reached and where the code is likely to fail.\n"
+    "the task specification that tests never reached and where the code is likely to fail. If the task states no "
+    "input size, do not invent one: a failure at a size nobody asked for is no finding.\n"
     "3. **Omissions from spec / standard:** Name any required component, formula step, or hard limit from "
     "the task specification (or cited standard) absent from the code or plan. Follow the truth hierarchy: "
     "(1) executable/empirical ground truth, (2) explicit prose spec & universal math/domain definitions, "
     "(3) illustrative prompt examples (binding for disambiguating custom conventions, but NEVER distort #1/#2 "
-    "or add hacks to satisfy an obvious arithmetic or syntax typo in an example — flag the conflict clearly).\n"
+    "or add hacks to satisfy an obvious arithmetic or syntax typo in an example — flag the conflict clearly). "
+    "An example is a typo only if no plain reading of the task makes it right; a reading that needs a special case for that one example does not count.\n"
     "4. **Progress & scope discipline:** Flag if the worker is spinning its wheels — e.g., debugging its own "
     "overbuilt test harness, chasing a self-invented constraint not in the spec, or adding speculative "
     "side-quests when all core spec requirements already pass.\n"
@@ -46,7 +48,8 @@ REVIEWER_TAIL_PROMPT = (
     "If all concrete spec requirements are verified by independent tests and no high-likelihood zero-score "
     "gap remains, reply with the single word PASS and nothing else.\n"
     "Never invent speculative side-quests or extra harnesses when core requirements already pass.\n\n"
-    "Otherwise give the 1 to 3 most concrete, actionable findings (ordered by likelihood). For each:\n"
+    "Otherwise give only the findings you can back with a line of the task, a line of the worker's code or reasoning, or an output in this conversation, "
+    "the most likely failure first. A missing or broken justification (point 5) counts. If you can back none, reply PASS. For each:\n"
     "- quote the worker's own observed boundary, scope, or number; if a prior review already flagged this "
     "with no new test, open with 'flagged 2x (or Nx) with no new test' plainly as fact;\n"
     "- state the zero-score failure mode explicitly;\n"
@@ -84,6 +87,26 @@ MENTOR_JUDGE_LATE = (
 MENTOR_SUGGESTED = "\nYou have already suggested the following. None of it counts as new:\n"
 
 
+# The job text word for word as the last thing before the critic's question (2026-12-26: "why not make it work against the job text?"). Replies at saved moments, five each:
+# the log of refused calls, a real fault named in 5 of 5 (without it 1 of 5); a right job, PASS in 5 of 5 (3 of 5). EXPERIMENTS.md, job_end.
+CRITIC_JOB = """
+
+THE JOB, word for word, from the person who gave it. It is the only yardstick. The worker's plan, tests and comments are its own reading of the job, and that reading can be wrong, even where it says "agreed" or "verified".
+<<<
+{job}
+>>>
+Check the job sentence by sentence against what the code actually does (in your thinking, not in the reply). Where the code breaks or leaves out a sentence of the job, that comes first in your reply: quote both. If every sentence matches what the code does and nothing else strikes you, reply with the single word PASS."""
+PLAN_LEFT_OUT = "(The worker also wrote a plan of its own. It is left out here.)"
+ENDED_BY_ENGINE = "I have thought about this long enough; time to give my answer."       # the engine writes this when it stops the thinking; finish_reason stays "stop"
+
+
+def without_plan(messages: list[dict[str, Any]], plan: str) -> list[dict[str, Any]]:
+    """The same conversation without the worker's plan, word for word; unchanged where the plan does not stand in it."""
+    if not plan.strip():
+        return list(messages)
+    return [{**m, "content": m["content"].replace(plan.strip(), PLAN_LEFT_OUT)} if isinstance(m.get("content"), str) else m for m in messages]
+
+
 @dataclass(frozen=True)
 class ReviewerResult:
     triggered: bool
@@ -100,6 +123,8 @@ class ReviewerResult:
     raw_content: str = ""
     role_slip: bool = False
     verdict: str = ""      # mentor only: "PROGRESS", "STUCK", or "" when the reply gives neither
+    thinking_chars: int = 0      # length of the thinking before the reply; 0: it answered without any
+    thinking_cut: bool = False   # the engine stopped the thinking: the reply is an answer under duress
 
 
 # The word must stand alone: end of line or punctuation after it. "PROGRESS is not accurate" (Qwen4, 12-24) is no verdict.
@@ -153,6 +178,8 @@ def run_cached_reviewer(
     since_turns: int = 0,
     reasoning_budget: int = 0,
     late_minutes: int = 0,
+    notebook: str = "",
+    job: str = "",
 ) -> ReviewerResult:
     """Run one between-turns full-prefix reviewer call without mutating `messages` or dispatching tools.
 
@@ -163,6 +190,10 @@ def run_cached_reviewer(
     tail = MENTOR_TAIL_PROMPT.replace("{judge}", judge) if role == "mentor" else REVIEWER_TAIL_PROMPT
     if role == "mentor" and suggested:
         tail += MENTOR_SUGGESTED + "\n".join(f"{i}. {t}" for i, t in enumerate(suggested, 1))
+    if notebook:
+        tail += "\n\nThe worker's notebook, as it stands now:\n" + notebook
+    if role == "critic" and job.strip():
+        tail += CRITIC_JOB.replace("{job}", job.strip())
     fork_msgs = list(messages) + [{"role": "user", "content": tail}]
     t0 = time.monotonic()
     if chat_fn is not None:
@@ -186,6 +217,7 @@ def run_cached_reviewer(
         )
         wall_s = round(time.monotonic() - t0, 3)
         text = (res.get("content") or "").strip()
+        thinking = str(res.get("reasoning_content") or "").strip()
         finish_reason = str(res.get("finish_reason") or "")
         tools_suppressed = len(res.get("tool_calls") or [])
         usage = res.get("usage") or {}
@@ -214,6 +246,7 @@ def run_cached_reviewer(
         choice = data["choices"][0]
         msg = choice["message"]
         text = (msg.get("content") or "").strip()
+        thinking = str(msg.get("reasoning_content") or "").strip()
         finish_reason = str(choice.get("finish_reason") or "")
         tools_suppressed = len(msg.get("tool_calls") or [])
         usage = data.get("usage") or {}
@@ -224,7 +257,8 @@ def run_cached_reviewer(
     clean_text = text.strip()
     # The critic may reply PASS (silent) when the core requirements are verified; the mentor opens with its verdict. Obvious worker
     # role-slips are suppressed. An empty or role-slipped reply is neither a PASS nor a verdict.
-    role_slip = _is_role_slip(clean_text, tools_suppressed)
+    # A critic that calls a tool goes on with the coder's work, also when there is text beside the call (arc194_e, 12-24, calls 62 and 77): the caller asks again.
+    role_slip = _is_role_slip(clean_text, tools_suppressed) or (role == "critic" and tools_suppressed > 0)
     verdict, advisory = "", "" if role_slip else clean_text
     if role == "mentor":
         if not role_slip:
@@ -247,7 +281,9 @@ def run_cached_reviewer(
         wall_s=wall_s,
         tools_suppressed=tools_suppressed,
         finish_reason=finish_reason,
-        raw_content=text[:600],
+        raw_content=text,
         role_slip=role_slip,
         verdict=verdict,
+        thinking_chars=len(thinking),
+        thinking_cut=thinking.endswith(ENDED_BY_ENGINE) or finish_reason == "length",
     )

@@ -13,7 +13,7 @@ import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"), str(Path(__file__).resolve().parent)]
 import partner_runner as pr  # noqa: E402
 import unified_432_runner as u  # noqa: E402
 from test_v19_mentor import go  # noqa: E402

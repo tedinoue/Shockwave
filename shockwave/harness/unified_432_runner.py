@@ -264,7 +264,7 @@ class IsolatedDockerEnv:
                 "--network", "none",
                 "--memory", "4g",
                 "--memory-swap", "4g",
-                "--cpus", "2",
+                "--cpus", str(min(4, os.cpu_count() or 1)),      # Docker refuses more than the machine has; the coder and two checks of the critic beside it: with 2 its time measurements would suffer
                 "--pids-limit", "256",
                 self.image,
                 "sleep", "172800",      # was 2 h: on 2026-12-24 it cut off two runs that were still working

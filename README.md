@@ -4,6 +4,8 @@
 
 With Shockwave 0.21.1, **Qwen4-35B-A3B on a single NVIDIA DGX Spark answers 397 of 432 exam questions correctly (91.9%)**. The exam covers contest programming, Python functions, competition maths and graduate science. No cloud model is involved, and there is no cost per token.
 
+**The current version is 0.22.0** (December 27, 2026). We have not rerun the whole exam with it. On ten coding jobs from our own work it needed 18% fewer tokens than 0.21.1 and made fewer mistakes: [the comparison](#ten-real-jobs-0220-against-0211).
+
 ## Results
 
 ### The 432-question exam
@@ -60,11 +62,23 @@ For 86 of the 198 science questions the time is estimated from the number of tok
 
 **[benchmarks/432/](benchmarks/432/README.md)** has [how the questions were chosen](benchmarks/432/SELECTION.md), [how the exam was run](benchmarks/432/METHOD.md), a page for each of the four tests with every miss, and a [table of all 432 questions](benchmarks/432/RESULTS_TABLE.md) with tokens, time and score.
 
+### Ten real jobs: 0.22.0 against 0.21.1
+
+Ten coding jobs from our own projects, from a one-line repair to a new module, on December 26, 2026. Both versions did each job once, one job at a time, on the same machine and the same model (an uncensored variant of Qwen4-35B-A3B). Afterwards we ran 323 checks that the model had never seen.
+
+| | 0.21.1 | 0.22.0 |
+|---|---:|---:|
+| Tokens written, critic and mentor included | 207,641 | **169,361** |
+| Time | 46 min | **35 min** |
+| Checks missed, of 323 | 17 | **8** |
+
+One run a side is a small sample, and single jobs went both ways. After these runs, a last review found a few faults in 0.22.0, which are repaired in the published version. The jobs are private, so they are not in this repository.
+
 ### Everyday coding: Exercism Polyglot
 
 225 exercises in six languages, with real compilers and test suites. This is closer to daily work than contest problems.
 
-**We have not rerun this test with the latest version of Shockwave (0.21.1).** The results below are from December 14 to 22 and earlier versions. They use only the simple edit-and-test loop, without the plan, the critic and the mentor.
+**We have not rerun this test with the latest versions of Shockwave (0.21.1 and 0.22.0).** The results below are from December 14 to 22 and earlier versions. They use only the simple edit-and-test loop, without the plan, the critic and the mentor.
 
 | System | Solved |
 |---|---:|
@@ -121,6 +135,16 @@ Shockwave has two parts that work together or alone.
 - **The critic** points out errors. The coder has to fix them or show a test that proves them wrong.
 - **The mentor** judges progress and offers a new idea when the coder is stuck. It can end a run that is going nowhere, but only if a second look agrees. In the exam it never came to that.
 - **Five rules** bind the coder in the two upper lanes. Among them: justify a method before testing it, treat time limits as binding, and hand over unfinished work as "unresolved" instead of calling it done. The model does not always follow them.
+
+### New in 0.22.0
+
+- **The critic judges the code against the words of the task,** no longer mainly against the coder's own plan. If the critic says "pass" without having thought, it is asked once more, with the plan out of sight.
+- **The coder can ask.** If somebody can answer (`may_ask`), the coder may put a question about a sentence with two readings, and says in its report that the question is open.
+- **A finished job can go on** with the next message (`go_on`), in the same conversation.
+- **Your own test comes first.** If you give a test (`hand_over_test`), it runs as soon as the coder hands over, and the coder writes no second set of tests that guesses at yours.
+- **A notebook for long work.** The coder writes down what it has learned, and a second reader checks the entries. "Held in the tests so far" and "proven" are different marks.
+- **The memory is no longer cleared while changed files exist** in a project.
+- The record of a run shows how long each command took.
 
 ### New since v16.6
 

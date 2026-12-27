@@ -7,7 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"), str(Path(__file__).resolve().parent)]
 from epoch_compactor import (
     RELAY_NOTEBOOK_PROMPT,
     RelayCompactionConfig,
@@ -140,7 +140,7 @@ class TestRelayEpochCompactor(unittest.TestCase):
         self.assertNotIn("reasoning_content", assts[0])
         self.assertNotIn("reasoning_content", assts[1])
         self.assertIn("reasoning_content", assts[2])
-        self.assertIn("Relay Notebook", RELAY_NOTEBOOK_PROMPT)
+        self.assertIn("Relay Notes", RELAY_NOTEBOOK_PROMPT)
 
     def test_7_giant_tool_output_capped_across_relay(self) -> None:
         msgs = _make_trace(6, reasoning_chars=1_000, tool_chars=500)
