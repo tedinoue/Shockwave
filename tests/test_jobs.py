@@ -1104,3 +1104,32 @@ def test_old_caches_do_not_go_to_the_coder(env):
     assert (done["state"], done["files"]) == ("done", ["a.py"]), done["reason"]
     assert not [f for f in json.loads((env["dir"] / job / "stub_args.json").read_text())["app_files"] if "gone" in f]
     assert (env["repo"] / "__pycache__" / "gone.cpython-312.pyc").exists()
+
+
+def test_a_blank_among_the_allowed_paths_does_not_open_the_project(env):
+    behavior(env, modify={"b.txt": "new\n"})
+    done = poll_result(start_job(env, allowed_paths=["a.py", ""])["job_id"])
+    assert done["state"] == "not_good" and "b.txt" in done["reason"]
+
+
+def test_a_folder_in_the_way_of_a_new_file_changes_nothing(env):
+    before = repo_manifest(env["repo"])
+    final = env["tmp"] / "final"
+    _write(final / "a.py", "new\n")
+    _write(final / "sub", "a file now\n")
+    with pytest.raises(OSError) as e:
+        jobs._bring_home(str(env["repo"]), final, {"a.py": "changed", "sub": "new"})
+    assert e.value.filename2 and repo_manifest(env["repo"]) == before      # the first error, not one of the way back
+
+
+def test_cancel_without_docker_still_cancels(env, monkeypatch):
+    behavior(env, sleep=30)
+    job = start_job(env)["job_id"]
+    time.sleep(0.5)
+    real = subprocess.run
+    def run(cmd, **k):
+        if cmd[0] == "docker":
+            raise FileNotFoundError("docker")
+        return real(cmd, **k)
+    monkeypatch.setattr(jobs.subprocess, "run", run)
+    assert jobs.cancel(job)["state"] == "cancelled" and jobs.result(job)["state"] == "cancelled"

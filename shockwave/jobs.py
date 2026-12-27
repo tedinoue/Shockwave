@@ -463,11 +463,11 @@ def _bring_home(repo: str, final: Path, changed: dict) -> None:
         moved = []
         try:
             for rel, dst, old in done:
-                moved.append((dst, old))
                 if changed[rel] == "deleted":
                     Path(os.path.join(repo, rel)).unlink(missing_ok=True)
                 else:
                     os.replace(ready[rel], dst)
+                moved.append((dst, old))
         except BaseException:
             for dst, old in moved:
                 if old is None:
@@ -674,7 +674,7 @@ async def _run_job(jdir: Path, job_id: str, spec: dict) -> None:
     root = os.path.realpath(repo)
     allowed = spec.get("allowed_paths")
     if allowed is not None:
-        allowed = [os.path.normpath(str(p).strip()) for p in allowed]
+        allowed = [os.path.normpath(p) for p in (str(x).strip() for x in allowed) if p]        # normpath("") is ".", the whole project
         outside = [] if "." in allowed else [rel for rel in changed if not any(rel == p or rel.startswith(p + "/") for p in allowed)]
         if outside:
             fail("these changed files lie outside the allowed paths: " + ", ".join(sorted(outside)))
@@ -955,7 +955,10 @@ def cancel(job_id: str) -> dict:
                 else:
                     continue
                 break
-        subprocess.run(["docker", "rm", "-f", f"shockwave-job-{job_id}"], capture_output=True, timeout=60)
+        try:
+            subprocess.run(["docker", "rm", "-f", f"shockwave-job-{job_id}"], capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass                                        # no Docker to ask: the job is cancelled all the same
         shutil.rmtree(jdir / "container", ignore_errors=True)
         if ended is None:
             ended = _read_result(jdir, job_id)          # it may have ended by itself just before
