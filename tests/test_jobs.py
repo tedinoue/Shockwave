@@ -1093,3 +1093,14 @@ def test_the_other_mcp_tools_live_without_jobs(monkeypatch):
     monkeypatch.setattr(srv, "sw_jobs", None)
     tools = srv.build_mcp_server().tools
     assert "spark_ask" in tools and "shockwave_start" not in tools
+
+
+def test_old_caches_do_not_go_to_the_coder(env):
+    """In a live run the coder read the last answer out of a leftover .pyc."""
+    _write(env["repo"] / "__pycache__" / "gone.cpython-312.pyc", "x")
+    behavior(env, modify={"a.py": "new\n"})
+    job = start_job(env)["job_id"]
+    done = poll_result(job)
+    assert (done["state"], done["files"]) == ("done", ["a.py"]), done["reason"]
+    assert not [f for f in json.loads((env["dir"] / job / "stub_args.json").read_text())["app_files"] if "gone" in f]
+    assert (env["repo"] / "__pycache__" / "gone.cpython-312.pyc").exists()

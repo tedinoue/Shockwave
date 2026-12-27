@@ -305,12 +305,12 @@ def _snapshot_hashes(repo: str) -> dict:
 
 
 def _copy_repo(repo: str, dest: Path) -> None:
-    """Copy the project into the job's seed folder. .git stays out; symlinks are materialised."""
+    """Copy the project into the job's seed folder. .git and old caches stay out; symlinks are materialised."""
     if dest.exists():
         shutil.rmtree(dest)
     base = Path(repo)
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-        dirnames[:] = [d for d in dirnames if d != ".git"]
+        dirnames[:] = [d for d in dirnames if d != ".git" and d not in GENERATED]
         rel_dir = Path(dirpath).relative_to(base)
         (dest / rel_dir).mkdir(parents=True, exist_ok=True)
         for name in filenames:
