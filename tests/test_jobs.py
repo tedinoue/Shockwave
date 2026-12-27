@@ -996,3 +996,100 @@ def test_a_script_stays_executable(env):
     done = poll_result(start_job(env, test_cmd="./run.sh")["job_id"])
     assert done["state"] == "done", done["reason"]
     assert os.access(env["repo"] / "new.sh", os.X_OK)
+
+
+# ---------------------------------------------------------------- found in review (2026-12-27)
+
+def test_a_link_that_leaves_the_project_is_not_read(env):
+    secret = env["tmp"] / "secret.txt"
+    secret.write_text("private")
+    (env["repo"] / "key").symlink_to(secret)
+    (env["repo"] / "same").symlink_to("b.txt")
+    behavior(env, modify={"a.py": "new\n"})
+    job = start_job(env)["job_id"]
+    done = poll_result(job)
+    assert (done["state"], done["files"]) == ("done", ["a.py"]), done["reason"]
+    files = json.loads((env["dir"] / job / "stub_args.json").read_text())["app_files"]
+    assert "same" in files and "key" not in files
+    assert (env["repo"] / "key").is_symlink() and secret.read_text() == "private"
+
+
+@pytest.mark.parametrize("name", ["../../etc/evil", "/etc/evil", "a\\..\\..\\evil", "a/../../evil"])
+def test_a_name_that_leaves_the_tree_is_reported_and_not_unpacked(tmp_path, name):
+    import io
+    import tarfile
+    with tarfile.open(tmp_path / "t.tar", "w") as tf:
+        info = tarfile.TarInfo("x")
+        info.name, info.size = name, 1
+        tf.addfile(info, io.BytesIO(b"x"))
+    escapes, _ = jobs._extract_tar(tmp_path / "t.tar", tmp_path / "final")
+    assert len(escapes) == 1 and not [p for p in (tmp_path / "final").rglob("*") if p.is_file()]
+
+
+def test_the_folder_that_notify_names_works_for_every_call(env):
+    behavior(env, sleep=30)
+    job = start_job(env)["job_id"]
+    folder = str(env["dir"] / job)
+    assert jobs.result(folder)["job_id"] == job
+    time.sleep(0.5)
+    assert jobs.cancel(folder)["job_id"] == job
+    assert f"rm -f shockwave-job-{job}" in (env["shim_root"] / "log").read_text().splitlines()
+
+
+def test_the_whole_project_and_nothing_as_allowed_paths(env):
+    behavior(env, modify={"a.py": "new\n"})
+    for everything in (["."], ["./"]):
+        done = poll_result(start_job(env, allowed_paths=everything)["job_id"])
+        assert done["state"] == "done", done["reason"]
+    r = start_job(env, allowed_paths=[])
+    assert r["ok"] is False and "allowed_paths" in r["why"]
+
+
+def test_an_error_while_copying_home_leaves_the_project_as_it_was(env):
+    before = repo_manifest(env["repo"])
+    final = env["tmp"] / "final"
+    _write(final / "a.py", "new\n")
+    _write(final / "n.py", "new\n")
+    with pytest.raises(OSError):                 # z.py is announced as new, but it is not there
+        jobs._bring_home(str(env["repo"]), final, {"a.py": "changed", "b.txt": "deleted", "n.py": "new", "z.py": "new"})
+    assert repo_manifest(env["repo"]) == before
+
+
+def test_cancel_waits_for_the_copying_and_then_tells_the_truth(env):
+    """The worker holds the project's lock while it copies and says `done` before it lets go."""
+    behavior(env, sleep=30)
+    job = start_job(env)["job_id"]
+    time.sleep(0.5)
+    answer = {}
+    with jobs._project_lock(str(env["repo"])):
+        t = threading.Thread(target=lambda: answer.update(jobs.cancel(job)))
+        t.start()
+        time.sleep(0.5)
+        assert not answer, "cancel did not wait"
+        jobs._finish(env["dir"] / job, "done", files=["a.py"])
+    t.join(20)
+    assert answer["state"] == "done" and jobs.result(job)["state"] == "done"
+
+
+def test_two_jobs_on_one_file_do_not_overwrite_each_other(env):
+    behavior(env, modify={"a.py": "one of two\n"}, sleep=1)
+    ids = [start_job(env)["job_id"] for _ in range(2)]
+    states = sorted(poll_result(i)["state"] for i in ids)
+    assert states == ["done", "not_good"]
+
+
+def test_a_caller_that_died_before_the_worker_began(env):
+    jdir = env["dir"] / "lonely"
+    jdir.mkdir(parents=True)
+    (jdir / "spec.json").write_text(json.dumps({"job_id": "lonely", "created": time.time() - 60}))
+    assert jobs.result("lonely")["state"] == "not_good"
+
+
+def test_the_other_mcp_tools_live_without_jobs(monkeypatch):
+    """jobs.py needs a Unix system; where it cannot be loaded, the rest of the server still starts."""
+    import mcp_server as srv
+    for name, mod in _fake_mcp().items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.setattr(srv, "sw_jobs", None)
+    tools = srv.build_mcp_server().tools
+    assert "spark_ask" in tools and "shockwave_start" not in tools

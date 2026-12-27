@@ -31,7 +31,11 @@ if HERE not in sys.path:
 
 import client as sc  # noqa: E402
 import coding as sc_coding  # noqa: E402
-import jobs as sw_jobs  # noqa: E402
+
+try:
+    import jobs as sw_jobs  # noqa: E402
+except ImportError:         # it needs a Unix system; the other tools do not
+    sw_jobs = None
 
 VERIFY_SYSTEM_PROMPT = (
     "You are a rigorous technical verifier and adversarial reviewer. "
@@ -361,6 +365,9 @@ def build_mcp_server():
             verify=verify,
             return_thinking=return_thinking,
         )
+
+    if sw_jobs is None:
+        return mcp
 
     @mcp.tool()
     async def shockwave_start(

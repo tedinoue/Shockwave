@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import difflib
 import fcntl
 import hashlib
@@ -317,6 +318,8 @@ def _copy_repo(repo: str, dest: Path) -> None:
             try:
                 if src.is_symlink():
                     target = Path(os.path.realpath(src))
+                    if not target.is_relative_to(os.path.realpath(base)):
+                        continue                # a link out of the project: the coder does not get to read it
                     if target.is_dir():
                         shutil.copytree(target, dst, symlinks=False)
                     elif target.exists():
@@ -394,13 +397,11 @@ def _save_changes(jdir: Path, seed: Path, final: Path, changed: dict) -> str:
 
 
 def _clean_rel(name: str):
-    """A tar member name as a safe relative path, or None if it leaves the tree."""
-    parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
-    parts = [p for p in parts if p != ".."]
-    if not parts or name.startswith("/"):
-        # an absolute member name is taken as relative to the tree root
-        if not parts:
-            return None
+    """A tar member name as a relative path, or None if it leaves the tree."""
+    name = name.replace("\\", "/")
+    parts = [p for p in name.split("/") if p not in ("", ".")]
+    if name.startswith("/") or "\0" in name or ".." in parts or not parts:
+        return None
     return "/".join(parts)
 
 
@@ -419,8 +420,6 @@ def _extract_tar(tar_path: Path, dest: Path):
                 escapes.append(m.name)
                 continue
             target = dest / rel
-            if ".." in m.name.split("/"):
-                escapes.append(m.name)
             if m.isdir():
                 target.mkdir(parents=True, exist_ok=True)
             elif m.issym() or m.islnk():
@@ -434,6 +433,52 @@ def _extract_tar(tar_path: Path, dest: Path):
                     os.chmod(target, (m.mode & 0o777) | 0o600)
     return escapes, links
 
+
+
+@contextlib.contextmanager
+def _project_lock(repo: str):
+    """One at a time: comparing and copying into a project, and cancelling a job on it."""
+    folder = _jobs_root() / ".locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / hashlib.sha256(os.path.realpath(repo).encode()).hexdigest(), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def _bring_home(repo: str, final: Path, changed: dict) -> None:
+    """The changed files into the project: all of them, or after an error none."""
+    done, ready = [], {}
+    try:
+        for rel in sorted(changed):                     # everything that can fail for want of space or rights comes first
+            dst = Path(os.path.realpath(os.path.join(repo, rel)))
+            old = (dst.read_bytes(), dst.stat().st_mode) if dst.is_file() else None
+            if changed[rel] != "deleted":
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dst.with_name(f".{dst.name}.{uuid.uuid4().hex}.tmp")
+                ready[rel] = tmp
+                shutil.copy(final / rel, tmp)
+                if old:
+                    os.chmod(tmp, old[1] & 0o7777)
+            done.append((rel, dst, old))
+        moved = []
+        try:
+            for rel, dst, old in done:
+                moved.append((dst, old))
+                if changed[rel] == "deleted":
+                    Path(os.path.join(repo, rel)).unlink(missing_ok=True)
+                else:
+                    os.replace(ready[rel], dst)
+        except BaseException:
+            for dst, old in moved:
+                if old is None:
+                    dst.unlink(missing_ok=True)
+                else:
+                    dst.write_bytes(old[0])
+                    os.chmod(dst, old[1] & 0o7777)
+            raise
+    finally:
+        for tmp in ready.values():
+            tmp.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- the worker (rules 1-6)
@@ -629,43 +674,34 @@ async def _run_job(jdir: Path, job_id: str, spec: dict) -> None:
     root = os.path.realpath(repo)
     allowed = spec.get("allowed_paths")
     if allowed is not None:
-        allowed = [str(p).strip().strip("/") for p in allowed]
-        allowed = [p[2:] if p.startswith("./") else p for p in allowed if str(p).strip().strip("/") and str(p).strip().strip("/") != "."]
-        outside = [rel for rel in changed if not any(rel == p or rel.startswith(p + "/") for p in allowed)]
+        allowed = [os.path.normpath(str(p).strip()) for p in allowed]
+        outside = [] if "." in allowed else [rel for rel in changed if not any(rel == p or rel.startswith(p + "/") for p in allowed)]
         if outside:
             fail("these changed files lie outside the allowed paths: " + ", ".join(sorted(outside)))
             return
 
-    # None of the changed files may have been changed in the project since the job began.
-    current = _snapshot_hashes(repo)
-    baseline = spec.get("baseline") or {}
-    touched = [rel for rel in changed if current.get(rel) != baseline.get(rel)]
-    if touched:
-        fail("these project files changed since the job began, so bringing the change home would "
-             "lose newer work: " + ", ".join(sorted(touched)))
-        return
-
-    # Never write outside repo_dir, also not through a symbolic link.
-    for rel in sorted(changed):
-        dst = os.path.join(repo, rel)
-        rp = os.path.realpath(dst)
-        if not (rp == root or rp.startswith(root + os.sep)):
-            fail(f"the change would be written outside the project, through {rel} (which resolves to {rp})")
+    with _project_lock(repo):           # held until the state is written: cancel waits for it and then reads the truth
+        # None of the changed files may have been changed in the project since the job began.
+        baseline = spec.get("baseline") or {}
+        touched = [rel for rel in changed if (_file_hash(Path(repo) / rel) if os.path.lexists(os.path.join(repo, rel)) else None) != baseline.get(rel)]
+        if touched:
+            fail("these project files changed since the job began, so bringing the change home would "
+                 "lose newer work: " + ", ".join(sorted(touched)))
             return
 
-    for rel in sorted(changed):
-        dst = os.path.join(repo, rel)
-        if changed[rel] == "deleted":
-            if os.path.islink(dst) or os.path.exists(dst):
-                os.remove(dst)
-        else:
-            os.makedirs(os.path.dirname(dst) or repo, exist_ok=True)
-            new = not os.path.exists(dst)
-            shutil.copyfile(final / rel, dst)    # follows the project's own link, kept inside the check above
-            if new:
-                shutil.copymode(final / rel, dst)
+        # Never write outside repo_dir, also not through a symbolic link.
+        for rel in sorted(changed):
+            rp = os.path.realpath(os.path.join(repo, rel))
+            if not (rp == root or rp.startswith(root + os.sep)):
+                fail(f"the change would be written outside the project, through {rel} (which resolves to {rp})")
+                return
 
-    _finish(jdir, "done", report=report, questions=questions, files=sorted(changed))
+        try:
+            _bring_home(repo, final, changed)
+        except OSError as exc:
+            fail(f"the change could not be written into the project, which is as it was before: {exc}")
+            return
+        _finish(jdir, "done", report=report, questions=questions, files=sorted(changed))
 
 
 def _real_chat_fn():
@@ -718,6 +754,8 @@ def start(task: str, repo_dir: str, test_cmd: str = "", allowed_paths=None) -> d
     repo = os.path.realpath(str(repo_dir))
     if not os.path.isdir(repo):
         return {"ok": False, "why": f"there is no project directory at {repo_dir}"}
+    if allowed_paths is not None and not [p for p in allowed_paths if str(p).strip()]:
+        return {"ok": False, "why": "allowed_paths is empty, so the job could change nothing; leave it out to allow the whole project"}
     why = _config_error()
     if why:
         return {"ok": False, "why": why}
@@ -774,11 +812,9 @@ def _read_result(jdir: Path, job_id: str):
             # one. A worker writes its state within a moment of starting, so a job folder that
             # has waited longer than the grace without a state means the worker is gone.
             log = jdir / "worker.log"
-            try:
-                if log.exists() and time.time() - log.stat().st_mtime > 10:
-                    return lost("the job's worker died without writing a result")
-            except OSError:
-                pass
+            since = log.stat().st_mtime if log.exists() else spec.get("created") or 0
+            if time.time() - since > 10:
+                return lost("the job's worker died without writing a result")
         return None                                    # started, but the worker has written nothing yet
     st = state.get("state")
     if st == "running":
@@ -803,6 +839,7 @@ def result(job_id: str, wait_s: float = 0) -> dict:
         jdir = _job_dir(job_id)
     except ValueError as exc:
         return {"ok": False, "why": str(exc)}
+    job_id = jdir.name
     if not jdir.is_dir():
         return {"ok": False, "why": f"there is no job {job_id}"}
     deadline = time.monotonic() + wait_s if wait_s and wait_s > 0 else None
@@ -832,6 +869,7 @@ def continue_job(job_id: str, message: str) -> dict:
         jdir = _job_dir(job_id)
     except ValueError as exc:
         return {"ok": False, "why": str(exc)}
+    job_id = jdir.name
     if not jdir.is_dir():
         return {"ok": False, "why": f"there is no job {job_id}"}
     try:
@@ -894,36 +932,38 @@ def cancel(job_id: str) -> dict:
         jdir = _job_dir(job_id)
     except ValueError as exc:
         return {"ok": False, "why": str(exc)}
+    job_id = jdir.name
     if not jdir.is_dir():
         return {"ok": False, "why": f"there is no job {job_id}"}
     spec, _ = _read_json(jdir / "spec.json")
     spec = spec if isinstance(spec, dict) else {}
-    state, _ = _read_json(jdir / "state.json")
-    state = state if isinstance(state, dict) else {}
-
-    pid = state.get("pid") or spec.get("pid")
-    if pid and _is_worker(pid, spec.get("ticks")):
-        try:
-            os.killpg(pid, signal.SIGTERM)          # the worker led its own session: its children too
-        except (ProcessLookupError, PermissionError):
-            pass
-        for _ in range(15):
-            if not _is_worker(pid, spec.get("ticks")):
+    with _project_lock(spec.get("repo_dir") or str(jdir)):        # not in the middle of copying into the project
+        ended = _read_result(jdir, job_id)
+        state, _ = _read_json(jdir / "state.json")
+        state = state if isinstance(state, dict) else {}
+        pid, ticks = state.get("pid") or spec.get("pid"), state.get("ticks") or spec.get("ticks")
+        if ended is None and _is_worker(pid, ticks):
+            for sig, tries in ((signal.SIGTERM, 15), (signal.SIGKILL, 15)):
+                try:
+                    os.killpg(pid, sig)                 # the worker led its own session: its children too
+                except (ProcessLookupError, PermissionError):
+                    pass
+                for _ in range(tries):
+                    if not _is_worker(pid, ticks):
+                        break
+                    time.sleep(0.1)
+                else:
+                    continue
                 break
-            time.sleep(0.1)
-        if _is_worker(pid, spec.get("ticks")):
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-    subprocess.run(["docker", "rm", "-f", f"shockwave-job-{job_id}"],
-                   capture_output=True, timeout=60)
-    shutil.rmtree(jdir / "container", ignore_errors=True)
-
-    if state.get("state") not in TERMINAL:
-        _finish(jdir, "cancelled", report=state.get("report") or "",
-                questions=state.get("questions") or [], reason="cancelled by request")
-    return {"ok": True, "job_id": job_id, "state": state.get("state") if state.get("state") in TERMINAL else "cancelled"}
+        subprocess.run(["docker", "rm", "-f", f"shockwave-job-{job_id}"], capture_output=True, timeout=60)
+        shutil.rmtree(jdir / "container", ignore_errors=True)
+        if ended is None:
+            ended = _read_result(jdir, job_id)          # it may have ended by itself just before
+            state, _ = _read_json(jdir / "state.json")
+            if not isinstance(state, dict) or state.get("state") not in TERMINAL:
+                _finish(jdir, "cancelled", reason="cancelled by request")
+                return {"ok": True, "job_id": job_id, "state": "cancelled"}
+        return {"ok": True, "job_id": job_id, "state": ended["state"]}
 
 
 # ---------------------------------------------------------------- command line

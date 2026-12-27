@@ -29,6 +29,7 @@ Use MCP for bounded requests that fit your host's `tools/call` deadline (many MC
 | Deep audit, judgment, or AI-rater scoring | `spark_verify` | `question`, `candidate`, `context`, `max_tokens`, `include_thinking` | Runs with `task_hint="review"` and `temperature=1.0`. Put any scoring rubric inside `question` or `context`. |
 | Code check-and-fix on a file or diff | `spark_check_code` | `code`, `intent`, `context`, `include_thinking` | Returns review plus complete corrected code block (`xhigh`, `temp=0.5`, `max_tokens=65536`); takes seconds to ~12 minutes; requires a `qwen4` engine. |
 | Bounded repo coding task (read, edit, test) | `spark_code` | `task`, `repo_dir`, `test_cmd`, `allowed_paths`, `verify`, `return_thinking` | Multi-turn edit-and-test loop with path-fenced file writes, auto-revert to green incumbent on regression, and isolated Tier-2 adversarial check when `verify=True`. Returns `files_written` and `trace_path`. |
+| Coding job that takes long or may need a question | `shockwave_start`, then `shockwave_result`, `shockwave_continue`, `shockwave_cancel` | `task`, `repo_dir`, `test_cmd`, `allowed_paths` | Runs in the background and returns at once. Section D below. |
 
 ### B. Standard OpenAI-Compatible HTTP API
 

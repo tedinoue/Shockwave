@@ -19,7 +19,7 @@ Any agent that speaks MCP can use agent mode through four tools of `shockwave/mc
 | `shockwave_continue(job_id, message)` | the job goes on with your answer or your next wish, under a **new** `job_id` |
 | `shockwave_cancel(job_id)` | ends the job |
 
-Set it up with three environment variables for the server. The machine needs Docker, and the image needs `bash`, `tar`, and whatever your project and its tests use:
+Set it up with environment variables for the MCP server. The machine needs Docker, and the image needs `bash`, `tar`, and whatever your project and its tests use:
 
 ```json
 {
@@ -30,14 +30,15 @@ Set it up with three environment variables for the server. The machine needs Doc
       "env": {
         "SHOCKWAVE_JOBS_BASE_URL": "http://127.0.0.1:8091",
         "SHOCKWAVE_JOBS_IMAGE": "your-image",
-        "SHOCKWAVE_JOBS_MODEL": "your-model"
+        "SHOCKWAVE_JOBS_MODEL": "your-model",
+        "SHOCKWAVE_URL": "http://127.0.0.1:8001"
       }
     }
   }
 }
 ```
 
-The server needs the Python package `mcp`. Without `SHOCKWAVE_JOBS_MODEL`, the model server is asked. Jobs are kept in `~/.cache/shockwave_jobs`; `SHOCKWAVE_JOBS_DIR` changes that. Nothing is deleted there by itself.
+The server needs the Python package `mcp`, and the four tools need Linux or macOS. `SHOCKWAVE_JOBS_BASE_URL` is the address of your model server itself. `SHOCKWAVE_URL` is the address of the Shockwave router, which the other tools of this server (`spark_ask` and so on) use; agent mode does not need it. Without `SHOCKWAVE_JOBS_MODEL`, the model server is asked. Jobs are kept in `~/.cache/shockwave_jobs`; `SHOCKWAVE_JOBS_DIR` changes that. Nothing is deleted there by itself.
 
 **How your agent learns that a job has ended.** Coding can take minutes or hours, so no call waits for it. Run the `notify` command in the background: it ends when the job ends and prints the result. An agent without a shell asks `shockwave_result` again later. It can also pass `wait_s`, but that call then holds the agent.
 
@@ -150,5 +151,5 @@ These are small numbers. Read the result as you would read a colleague's work, w
 
 - **The coder decides whether to wait.** If your job says "wait for my answer", it may still go on with the likelier reading.
 - **Not every entry can ask.** The MCP tool `spark_code` and `run_coding_task` use the simple edit-and-test loop, without questions.
-- **The container gets a copy of the whole project folder** except `.git`, so files with secrets in it are visible to the coder. Keep them outside, or give it a clean checkout.
+- **The container gets a copy of the whole project folder** except `.git` and links that lead out of it, so files with secrets in it are visible to the coder. Keep them outside, or give it a clean checkout.
 - **It is not a security boundary.** The answer goes to the model as a message. If your agent passes on text from strangers, the coder reads that too.
