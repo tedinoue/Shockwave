@@ -114,7 +114,7 @@ class TierPlan:
     spike_max_turns: int
     periodic_watchers: bool
     critic_stride: int
-    escalate_turn_threshold: int  # 0 = disabled
+    leave_on_trouble: bool  # out of the fast lane at a sign of trouble (TROUBLE_* in the pipeline)
     phase0_effort: str = "low"
     phase0_reasoning_budget: int = 8192
     turn1_reasoning_budget: int = 8192
@@ -186,7 +186,7 @@ def tier_plan_for(
             spike_max_turns=0,
             periodic_watchers=False,
             critic_stride=0,
-            escalate_turn_threshold=0,
+            leave_on_trouble=False,
             worker_reasoning_budget=0,
             **common_limits,
         )
@@ -205,7 +205,7 @@ def tier_plan_for(
             spike_max_turns=0,
             periodic_watchers=False,
             critic_stride=10,
-            escalate_turn_threshold=8,
+            leave_on_trouble=True,
             worker_reasoning_budget=int(p_small.think or 16384),
             **common_limits,
         )
@@ -224,7 +224,7 @@ def tier_plan_for(
             spike_max_turns=3,
             periodic_watchers=True,
             critic_stride=10,
-            escalate_turn_threshold=0,
+            leave_on_trouble=False,
             worker_reasoning_budget=int(p_med.think or 16384),
             **common_limits,
         )
@@ -242,7 +242,7 @@ def tier_plan_for(
         spike_max_turns=6,
         periodic_watchers=True,
         critic_stride=10,
-        escalate_turn_threshold=0,
+        leave_on_trouble=False,
         worker_reasoning_budget=int(p_large.think or 24576),
         **common_limits,
     )

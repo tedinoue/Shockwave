@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -181,8 +182,9 @@ class TestMentorStopsSpinning(unittest.TestCase):
             self.assertIn(v16.WRAP_UP_WHY["stuck"] + v16.WRAP_UP_NOTE + left, out["coder_sees"][-1])
 
     def test_leaving_the_fast_lane_starts_the_mentor_fresh(self) -> None:
-        _, checks, _, _ = go(["PROGRESS"], tier="TIER_1_FAST", think=9000, max_turns=20)
-        self.assertGreaterEqual(checks[0][0], 11)              # left at turn 8 with 72,000 thinking tokens behind it
+        with unittest.mock.patch.object(v16, "TROUBLE_LONG_REPLY", 5):
+            _, checks, _, _ = go(["PROGRESS"], tier="TIER_1_FAST", think=9000, max_turns=20)
+        self.assertGreaterEqual(checks[0][0], 4)               # left at turn 1: what it thought until then does not count
 
     def test_heavy_thinking_brings_the_mentor_back_sooner(self) -> None:
         light, heavy = ([t for t, _ in go(["PROGRESS"], think=k, max_turns=40)[1]] for k in (0, 17000))

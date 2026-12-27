@@ -314,8 +314,18 @@ class IsolatedDockerEnv:
             raise RuntimeError(f"docker cp download failed ({rc})")
 
 
+ASKS_FOR_AN_ANSWER = ("aime", "gpqa")          # suites whose grader looks for a number or a letter and not for a program
+
+
+def answer_for_the_grader(suite: str, code: str, said: str) -> str:
+    """The coder's program, or its closing words where the question asks for an answer: on 2026-12-27 three right answers were lost because a file of working stood in their place."""
+    if code and not (said and suite.startswith(ASKS_FOR_AN_ANSWER)):
+        return f"```python\n{code}\n```"
+    return said
+
+
 async def _read_some(stream: Any, most: int = 4 << 20) -> str:
-    """A command's output. Past `most` bytes the rest is thrown away: the caller already ends the task at 2 MB, and an endless printer must not fill memory."""
+    """A command's output. Past `most` bytes the rest is thrown away: beyond 2 MB the coder gets an error message instead, and an endless printer must not fill memory."""
     kept = bytearray()
     while chunk := await stream.read(1 << 16):
         kept += chunk[: most - len(kept)]
@@ -532,11 +542,7 @@ async def run_single_item(
             download_error = f"{type(exc).__name__}: {exc}"
             code_text = ""
 
-        if code_text:
-            content = f"```python\n{code_text}\n```"
-        else:
-            # Untruncated fallback if worker answered inline without writing /app/solution.py
-            content = str(out.get("final_content") or "")
+        content = answer_for_the_grader(suite, code_text, str(out.get("final_content") or ""))
 
         sc = dict(out.get("stage_counts") or {})
         if download_error and not code_text:
@@ -549,7 +555,7 @@ async def run_single_item(
             "id": item_id,
             "suite": suite,
             "content": content,
-            "finish_reason": "degenerate_log_overflow" if out.get("stopped_reason") == "degenerate_log_overflow" else "stop",
+            "finish_reason": "stop",
             "route": last_headers,
             "usage": {
                 "prompt_tokens": int(out.get("total_in") or 0) + triage.total_in,

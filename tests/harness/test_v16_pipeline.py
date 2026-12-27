@@ -13,7 +13,6 @@ from types import SimpleNamespace
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "shockwave" / "harness"), str(Path(__file__).resolve().parent)]
 import cached_reviewer as crev
 import epoch_compactor as ec
-import partner_runner as pr
 import phase0_spec_gate as p0
 import tbench_shockwave_agent_v16 as v16
 
@@ -43,25 +42,6 @@ class TestChunk1Upgrades(unittest.TestCase):
         self.assertFalse(crev._is_role_slip("This conflicts with my standing task so I will not abandon it.", 0))
         # 3. Metric-weakening check present in Critic prompt
         self.assertIn("silently weakened to a proxy", crev.REVIEWER_TAIL_PROMPT)
-
-    def test_partner_spawn_cap(self) -> None:
-        async def _check_cap() -> None:
-            def ok_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=180.0):
-                return {"content": "OK report", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
-
-            with tempfile.TemporaryDirectory() as td:
-                pm = pr.PartnerManager(
-                    instruction="task", environment=FakeEnv(), base_url="http://x", model="m",
-                    chat_fn=ok_chat, logs_dir=Path(td), max_concurrent=1, max_total_spawns=2,
-                )
-                r1 = await pm.spawn(role="tester", goal="g1")
-                r2 = await pm.spawn(role="tester", goal="g2")
-                r3 = await pm.spawn(role="tester", goal="g3")
-                self.assertIn("PARTNER REPORT — p1", r1)
-                self.assertIn("PARTNER REPORT — p2", r2)
-                self.assertIn("Partner spawn limit reached (2/2", r3)
-
-        asyncio.run(_check_cap())
 
     def test_epoch_compactor_preserves_pinned_ledger(self) -> None:
         msgs = [

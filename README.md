@@ -4,7 +4,7 @@
 
 With Shockwave 0.21.1, **Qwen4-35B-A3B on a single NVIDIA DGX Spark answers 397 of 432 exam questions correctly (91.9%)**. The exam covers contest programming, Python functions, competition maths and graduate science. No cloud model is involved, and there is no cost per token.
 
-**The current version is 0.22.0** (December 27, 2026). We have not rerun the whole exam with it. On ten coding jobs from our own work it needed 18% fewer tokens than 0.21.1 and made fewer mistakes: [the comparison](#ten-real-jobs-0220-against-0211).
+**The current version is 0.23.0** (December 27, 2026). We have not rerun the whole exam with it. The version before it, 0.22.0, was compared with 0.21.1 on ten coding jobs from our own work. It needed 18% fewer tokens and made fewer mistakes: [the comparison](#ten-real-jobs-0220-against-0211).
 
 ## Results
 
@@ -78,7 +78,7 @@ One run a side is a small sample, and single jobs went both ways. After these ru
 
 225 exercises in six languages, with real compilers and test suites. This is closer to daily work than contest problems.
 
-**We have not rerun this test with the latest versions of Shockwave (0.21.1 and 0.22.0).** The results below are from December 14 to 22 and earlier versions. They use only the simple edit-and-test loop, without the plan, the critic and the mentor.
+**We have not rerun this test with the latest versions of Shockwave (0.21.1 to 0.23.0).** The results below are from December 14 to 22 and earlier versions. They use only the simple edit-and-test loop, without the plan, the critic and the mentor.
 
 | System | Solved |
 |---|---:|
@@ -141,6 +141,13 @@ Shockwave has two parts that work together or alone.
 Shockwave can be the coder in your own agent setup. Your agent gives it a job. Where a sentence can be read two ways, Shockwave can build the likelier reading and send back the finished work together with a question. It does not catch every such sentence. The question is structured data: the sentence, a concrete case, and what each reading would give. Your agent answers, or asks for a change, and the same job goes on with the same conversation and files. A person in a chat can do the same.
 
 Agents reach it through four MCP tools: start a job, read its result and questions, continue it, cancel it. Python programs can call it directly. **[The guide](docs/AGENT_MODE.md)** covers the setup, our results so far and the limits, and [examples/agent_mode.py](examples/agent_mode.py) is a complete program to start from.
+
+### New in 0.23.0
+
+- **A small job stays small.** Until now, a job in the fast lane moved to the standard lane at its eighth step, which sent most of our own small jobs there for no reason. Now it moves only at a sign of trouble: a very long or cut-off reply, a full memory, an hour of work, or your test failing twice.
+- **No more partners.** The coder could call in helpers of its own. It did so twice in 181 runs, so they are gone.
+- **A command that floods the coder with output no longer ends the job.** The coder gets an error message and goes on.
+- The exam runner keeps the coder's closing words when a question asks for an answer and not for a program. It had lost three right answers of a later test that way. None of the published answers was lost that way.
 
 ### New in 0.22.0
 

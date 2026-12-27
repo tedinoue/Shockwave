@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-import partner_runner as _pr
+import tool_output as _out
 
 try:
     from harbor.agents.base import BaseAgent
@@ -546,7 +546,7 @@ async def _run_spec_author_round(
                     stats.tool_calls.append({"turn": turn, "cmd": "<blocked_final_turn_bash>", "exit_code": 2, "out_chars": len(err_msg)})
                     continue
                 cmd = str(args.get("command") or "")
-                t_sec = min(120, max(5, _pr.whole_number(args.get("timeout_sec"), 60)))
+                t_sec = min(120, max(5, _out.whole_number(args.get("timeout_sec"), 60)))
                 try:
                     ex = await environment.exec(cmd, timeout_sec=t_sec)
                     combined = f"exit_code={ex.return_code}\n--- STDOUT ---\n{ex.stdout or ''}\n--- STDERR ---\n{ex.stderr or ''}"
@@ -554,13 +554,11 @@ async def _run_spec_author_round(
                 except Exception as exc:
                     rc = 124
                     combined = f"exit_code=124\n--- STDOUT ---\n\n--- STDERR ---\nCommand failed/timed out after {t_sec}s: {exc}"
-                combined, is_degen = await _pr.spill_large_tool_output(
+                combined, is_degen = await _out.spill_large_tool_output(
                     environment, combined, tag=f"{role_label}_m{len(messages)}_t{turn}_c{tc_idx}"
                 )
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "content": combined})
                 stats.tool_calls.append({"turn": turn, "cmd": cmd[:200], "exit_code": rc, "out_chars": len(combined), "degenerate": is_degen})
-                if is_degen:
-                    raise RuntimeError(f"Phase 0 {role_label} degenerate output overflow: {combined}")
             else:
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "content": f"Unknown tool: {fn_name}"})
 

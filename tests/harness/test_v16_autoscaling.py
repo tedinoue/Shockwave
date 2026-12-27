@@ -198,53 +198,6 @@ class TestAutoScalingPipelines(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_tier1_escalates_to_tier2_at_turn8_while_still_working(self) -> None:
-        async def _run() -> None:
-            env = FakeSimpleEnv()
-            turns = {"n": 0}
-
-            def fake_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=600.0):
-                sys_p = messages[0]["content"]
-                last_u = str(messages[-1]["content"]) if messages else ""
-                if "Staff Engineering Triage Router" in sys_p or "Unified Shockwave Triage Router" in sys_p:
-                    return {
-                        "content": "TIER: TIER_1_FAST\nNEEDS_SPIKES: false\nNEEDS_PROVENANCE_AUDIT: false\nREASON: Simple.",
-                        "finish_reason": "stop", "tool_calls": [],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 15},
-                    }
-                if "Pause." in last_u or "PEER REVIEWER" in last_u:
-                    return {
-                        "content": "PASS",
-                        "finish_reason": "stop", "tool_calls": [],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 5},
-                    }
-                turns["n"] += 1
-                if turns["n"] <= 8:
-                    return {
-                        "content": f"Grinding step {turns['n']}",
-                        "finish_reason": "tool_calls",
-                        "tool_calls": [{"id": f"c{turns['n']}", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": f"echo step_{turns['n']}"})}}],
-                        "usage": {"prompt_tokens": 200, "completion_tokens": 15},
-                    }
-                return {
-                    "content": "Finally done.",
-                    "finish_reason": "stop", "tool_calls": [],
-                    "usage": {"prompt_tokens": 200, "completion_tokens": 10},
-                }
-
-            with tempfile.TemporaryDirectory() as td:
-                out = await v16.run_v16_pipeline(
-                    instruction="Looks easy but grinds.",
-                    environment=env, base_url="http://x", model="m",
-                    chat_fn=fake_chat, logs_dir=Path(td), max_turns=12, auto_scale=True,
-                )
-                self.assertEqual(out["initial_tier"], "TIER_1_FAST")
-                self.assertEqual(out["active_tier"], "TIER_2_STANDARD")
-                self.assertEqual(len(out["escalations"]), 1)
-                self.assertEqual(out["escalations"][0]["trigger"], "turn_8_still_working")
-
-        asyncio.run(_run())
-
     def test_tier2_runs_spikes_when_assumed_tag_in_spec(self) -> None:
         async def _run() -> None:
             env = FakeSimpleEnv()
@@ -350,7 +303,7 @@ class TestAutoScalingPipelines(unittest.TestCase):
 
     def test_large_tool_output_spills_to_file_losslessly(self) -> None:
         async def _run() -> None:
-            import partner_runner as pr
+            import tool_output as pr
             written: dict[str, str] = {}
 
             class CapEnv:
@@ -504,18 +457,21 @@ class TestAutoScalingPipelines(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_degenerate_output_aborts_stage1_immediately(self) -> None:
+    def test_a_flood_of_output_becomes_an_error_message_and_the_work_goes_on(self) -> None:
         async def _run() -> None:
             class DegenEnv(FakeSimpleEnv):
                 async def exec(self, command: str, cwd: str | None = None, timeout_sec: int = 120):
                     return SimpleNamespace(return_code=0, stdout="X" * (2 * 1024 * 1024 + 100), stderr="")
 
             seen_efforts: list[str | None] = []
-            calls = {"n": 0}
+            calls, told = {"n": 0}, []
 
             def fake_chat(base_url, model, messages, tools, tool_choice, max_tokens, timeout=600.0, reasoning_effort=None):
                 seen_efforts.append(reasoning_effort)
                 calls["n"] += 1
+                if calls["n"] > 1:
+                    told.append(messages[-1]["content"])
+                    return {"content": "Done.", "finish_reason": "stop", "tool_calls": [], "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
                 return {
                     "content": "running huge print",
                     "finish_reason": "tool_calls",
@@ -529,10 +485,9 @@ class TestAutoScalingPipelines(unittest.TestCase):
                     instruction="Write f().", environment=DegenEnv(), base_url="http://x", model="m",
                     chat_fn=fake_chat, logs_dir=Path(td), max_turns=10, auto_scale=True, triage_override=triage,
                 )
-                self.assertEqual(calls["n"], 1)  # Aborted immediately on turn 1 overflow!
-                self.assertEqual(seen_efforts, ["low"])
-                self.assertFalse(out["finished"])
-                self.assertEqual(out["stopped_reason"], "degenerate_log_overflow")
+                self.assertTrue(told[0].startswith("ERROR: the output was more than") and "XXX" not in told[0], told[0][:200])
+                self.assertEqual((out["finished"], out["stopped_reason"]), (True, ""))
+                self.assertTrue(json.loads((Path(td) / "shockwave_trace.json").read_text())["steps"][0]["tool_calls"][0]["degenerate"])
                 self.assertEqual(out["stage_counts"]["triage"]["errors"], 1)  # Real triage parse_fallback preserved!
 
         asyncio.run(_run())

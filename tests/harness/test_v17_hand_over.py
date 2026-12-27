@@ -124,6 +124,12 @@ class TestHandOver(unittest.TestCase):
         self.assertEqual((out["finished"], out["stopped_reason"]), (False, "repeated_tool_call"))
 
 
+class FalseFails(Env):
+    async def exec(self, cmd, *a, **kw):
+        r = await super().exec(cmd, *a, **kw)
+        return SimpleNamespace(return_code=1, stdout="", stderr="") if "false " in cmd else r
+
+
 class TestCoderRules(unittest.TestCase):
     """The rules reach the coder outside the fast lane, once, and nobody else's own prompt."""
     def go(self, tier: str, turns: int) -> list[tuple[str, list[str]]]:
@@ -138,10 +144,10 @@ class TestCoderRules(unittest.TestCase):
             if "DO NOT CALL TOOLS" in last:
                 return say("PASS")
             n["w"] += 1
-            return run_bash(f"echo {n['w']}") if n["w"] <= turns else say("Done.")
+            return run_bash(f"{'false' if n['w'] in range(5, 9) else 'echo'} {n['w']}") if n["w"] <= turns else say("Done.")      # turns 5 to 8 fail
         with tempfile.TemporaryDirectory() as td:
             asyncio.run(v16.run_v16_pipeline(
-                instruction="Write f(x).", environment=Env(), base_url="http://127.0.0.1:9", model="m", chat_fn=chat, logs_dir=Path(td), max_turns=20,
+                instruction="Write f(x).", environment=FalseFails(), base_url="http://127.0.0.1:9", model="m", chat_fn=chat, logs_dir=Path(td), max_turns=20,
                 auto_scale=True, triage_override=tt.TriageResult(tier=tier, needs_spikes=False, needs_provenance_audit=False, reason="t")))
         return calls
 
@@ -153,9 +159,10 @@ class TestCoderRules(unittest.TestCase):
 
     def test_fast_lane_never_sees_them_unless_it_leaves(self) -> None:
         self.assertFalse([1 for _, m in self.go("TIER_1_FAST", 3) if any(v16.CODER_RULES in x for x in m)])
-        coder = [m for _, m in self.go("TIER_1_FAST", 10)]
-        self.assertFalse([1 for m in coder[:8] if any(v16.CODER_RULES in x for x in m)])
-        self.assertTrue(all(sum(v16.CODER_RULES in x for x in m) == 2 and v16.CODER_RULES in m[1] for m in coder[8:]))
+        with unittest.mock.patch.object(v16, "TROUBLE_LONG_REPLY", 5):            # every reply is a long one: out after the first
+            coder = [m for _, m in self.go("TIER_1_FAST", 10)]
+        self.assertFalse([1 for m in coder[:1] if any(v16.CODER_RULES in x for x in m)])
+        self.assertTrue(all(sum(v16.CODER_RULES in x for x in m) == 2 and v16.CODER_RULES in m[1] for m in coder[1:]))
 
 
 class TestBrokenReply(unittest.TestCase):
@@ -286,10 +293,20 @@ class TestNoFinalCheck(unittest.TestCase):
     def test_no_sign_off_in_the_code(self) -> None:
         """2026-12-24: "scrap the sign-off and note it so we don't add something like this back in unless the utility can
         definitively be proven." If you are here because this failed, read ../shockwave-coding-mode-spec.md, "Scrapped: the cold sign-off"."""
-        for name in ("tbench_shockwave_agent_v16.py", "partner_runner.py", "task_triage.py", "model_settings.py", "phase0_spec_gate.py", "unified_432_runner.py"):
+        for name in ("tbench_shockwave_agent_v16.py", "tool_output.py", "task_triage.py", "model_settings.py", "phase0_spec_gate.py", "unified_432_runner.py"):
             text = (HERE / name).read_text().lower()
             for word in ("signoff", "sign_off", "cold independent", "cold adversarial"):
                 self.assertNotIn(word, text, name)
+
+
+class TestAnswerForTheGrader(unittest.TestCase):
+    def test_a_question_keeps_the_words_and_a_task_the_program(self) -> None:
+        for suite in ("aime_2025", "gpqa_diamond_full_198"):
+            self.assertEqual(u.answer_for_the_grader(suite, "print(610)", "The answer is 610."), "The answer is 610.")
+            self.assertIn("print(610)", u.answer_for_the_grader(suite, "print(610)", ""))
+        for suite in ("humaneval_plus_direct", "lcb_v6_gate2_40"):
+            self.assertEqual(u.answer_for_the_grader(suite, "x = 1", "Done."), "```python\nx = 1\n```")
+            self.assertEqual(u.answer_for_the_grader(suite, "", "Done."), "Done.")
 
 
 if __name__ == "__main__":
