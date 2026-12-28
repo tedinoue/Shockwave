@@ -4,7 +4,7 @@
 
 With Shockwave 0.21.1, **Qwen4-35B-A3B on a single NVIDIA DGX Spark answers 397 of 432 exam questions correctly (91.9%)**. The exam covers contest programming, Python functions, competition maths and graduate science. No cloud model is involved, and there is no cost per token.
 
-**The current version is 0.23.0** (December 27, 2026). We have not rerun the whole exam with it. The version before it, 0.22.0, was compared with 0.21.1 on ten coding jobs from our own work. It needed 18% fewer tokens and made fewer mistakes: [the comparison](#ten-real-jobs-0220-against-0211).
+**The current version is 0.23.0** (December 27, 2026). We have not rerun the whole exam with it. The version before it, 0.22.0, was compared with 0.21.1 on ten coding jobs from our own work. It needed 18% fewer tokens and made fewer mistakes: [the comparison](#ten-real-jobs-0220-against-0211). On December 27–28 we also compared **Muse-Glimmer-1.5-30B** against Qwen4-35B-A3B on eight real coding jobs (256/258 vs 252/258 in less than half the tokens and time) and across three quantizations on a seven-item benchmark slice: [Muse against Qwen4](#eight-real-jobs-muse-glimmer-15-30b-against-qwen4-35b-a3b).
 
 ## Results
 
@@ -73,6 +73,47 @@ Ten coding jobs from our own projects, from a one-line repair to a new module, o
 | Checks missed, of 323 | 17 | **8** |
 
 One run a side is a small sample, and single jobs went both ways. After these runs, a last review found a few faults in 0.22.0, which are repaired in the published version. The jobs are private, so they are not in this repository.
+
+### Eight real jobs: Muse-Glimmer-1.5-30B against Qwen4-35B-A3B
+
+Eight coding jobs from our own projects — four small fast-lane tasks and four larger multi-file jobs — on December 27–28, 2026. Both models ran in NVFP4 on a single NVIDIA DGX Spark (Muse-Glimmer-1.5-30B-NVFP4 with `fast = low`, `medium = medium`, `watchers = low`; an uncensored NVFP4 variant of Qwen4-35B-A3B at its tuned `high` setting). Afterwards we ran 258 checks that neither model had seen.
+
+| | Qwen4-35B-A3B (NVFP4) | Muse-Glimmer-1.5-30B (NVFP4) | Delta |
+|---|---:|---:|---:|
+| Checks passed, of 258 | 252 | **256** | **67% fewer misses** (2 vs 6) |
+| Tokens written, critic and mentor included | 190,590 | **82,317** | **−57%** (2.32× fewer) |
+| Wall time (sum across jobs) | 85.1 min | **35.5 min** | **−58%** (2.40× faster) |
+| Coder turns | 145 | **73** | **−50%** |
+
+- **Larger jobs (4 jobs, 233 checks):** Muse passed **231/233** in **61,264 tokens / 25.9 min** (10,803 coder reasoning tokens) against Qwen4's **229/233** in **174,515 tokens / 73.6 min** (94,858 coder reasoning tokens — **8.8× less reasoning**).
+- **Small fast-lane jobs (4 jobs, 25 checks):** Muse passed **25/25** against Qwen4's **23/25**. On the three plain fast-lane repairs, Muse finished **17/17** in **2.5 min / 5,465 tokens** against Qwen4's **7.3 min / 8,873 tokens** (2.9× faster). On the fourth job, Muse routed itself to the standard lane and cleared **8/8**, where Qwen4 stayed in the fast lane and missed two.
+
+**Effort scaling on Muse-Glimmer-1.5-30B.** On the two largest real jobs (150 checks total), Muse's effort setting scales its reasoning cleanly — unlike Qwen4, where `low` did not stop long reasoning spikes:
+
+| Muse NVFP4 effort (`medium_task`) | Checks passed (of 150) | Total tokens | Coder reasoning tokens | Wall time |
+|---|---:|---:|---:|---:|
+| `high` | 149 | 52,413 | 13,742 | 24.3 min |
+| **`medium`** | **150** | **40,565** | **5,599** | **17.4 min** |
+| `low` | 148 | 29,180 | 1,000 | 12.5 min |
+
+Even at `low` (1,000 reasoning tokens across both jobs), Muse matched Qwen4 at `high` (148/150, 52,959 reasoning tokens). `medium` was the clear sweet spot at 150/150.
+
+One run a side is a small sample, and these eight jobs are private, so they are not in this repository.
+
+### Hard coding slice: Muse-Glimmer-1.5-30B across quantizations
+
+A matched seven-item coding slice from the 432-question exam (five hard contest problems including `arc193_d`, plus two HumanEval+ items), run on December 23 and 27, 2026 on a single DGX Spark with identical Docker grading:
+
+| Muse-Glimmer-1.5-30B quantization | Passed (of 7) | `arc193_d` | Summed item wall | End-to-end throughput |
+|---|---:|---|---:|---:|
+| MXFP8 | 3 (7/7 identical) | PASS (19.9 min, 19.9K tok) | 3,447 s | 19.9 tok/s (1.00×) |
+| NVFP4 | 3 (7/7 identical) | PASS (15.2 min, 31.3K tok) | 2,777 s | 34.0 tok/s (1.71×) |
+| STQ 3.50bpw | 3 (7/7 identical) | PASS (12.2 min, 34.5K tok) | 2,404 s | 39.6 tok/s (1.99×) |
+
+- **No accuracy loss down to 3.50bpw:** all three quantizations matched item-for-item on all seven tasks (passing `abc390_f`, `3795`, and `arc193_d`, with identical failure reasons on the other four, two of which are the known grader faults `abc396_e` and `HumanEval/32` noted in [Footnote 1](#footnote-1)).
+- **`arc193_d` in 12–20 minutes:** all three Muse quantizations solved `arc193_d` in 20K–34K tokens, whereas Qwen4-35B-A3B needed 105 minutes on Shockwave 0.21.1 and failed at the 40-step limit on v16.2.
+
+This is a targeted seven-item slice rather than a full exam rerun. We have not yet run the full 432-question exam or the 225-exercise Polyglot suite on Muse-Glimmer-1.5-30B.
 
 ### Everyday coding: Exercism Polyglot
 
