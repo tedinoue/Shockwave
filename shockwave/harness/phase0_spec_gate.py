@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 0: Pre-Coding Spec & Test-Plan Gate (3-Way Alignment, 2026-12-21).
+"""Phase 0: Pre-Coding Spec & Test-Plan Gate (3-Way Alignment, Ted 2026-12-21).
 
 CONTENT-JUDGMENT-REVIEWED: only checks exact Critic protocol verdict sentinel ('AGREED' vs 'REVISE')
 and final-turn `<tool_call>` leak guard; never parses or scores LLM spec quality via regex.
@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+import places as _places
 import tool_output as _out
 
 try:
@@ -45,7 +46,7 @@ except ImportError:  # Mac-side unit tests without harbor installed
     BaseEnvironment = Any  # type: ignore[misc,assignment]
     AgentContext = Any  # type: ignore[misc,assignment]
 
-DEFAULT_BASE_URL = os.environ.get("SHOCKWAVE_URL") or os.environ.get("SPARK_SHOCKWAVE_URL", "http://127.0.0.1:8001")
+DEFAULT_BASE_URL = os.environ.get("SPARK_SHOCKWAVE_URL", "http://100.82.216.125:8001")
 DEFAULT_MODEL = "qwen4-35b-a3b-auto"
 DEGENERATE_LOG_CAP = 2 * 1024 * 1024
 MAX_REPO_SNAPSHOT_CHARS = 12_000
@@ -74,7 +75,7 @@ PHASE0_TOOLS: list[dict[str, Any]] = [
     }
 ]
 
-# The fifth coder rule (2026-12-24). It binds the plan as well as the coder: "It should have worked from first
+# Ted's fifth rule, his wording of 2026-12-24 13:06 (spec section 1). It binds the plan as well as the coder: "It should have worked from first
 # principles from the beginning."
 METHOD_RULE = (
     "Before you test a method, justify it for a critic. If you can't, try a different idea. Success on small cases is only useful if it generalizes "
@@ -366,7 +367,7 @@ def parse_spike_verdict(text: str) -> str:
 
 def parse_critic_verdict(text: str) -> bool:
     """Fail-closed protocol check on Critic's line-1 sentinel ('AGREED' vs 'REVISE').
-    No prose phrase matching: primary path is structured `submit_verdict` tool."""
+    No prose phrase matching (Pons #21234): primary path is structured `submit_verdict` tool."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     if not lines:
         return False
@@ -396,11 +397,11 @@ async def _collect_repo_snapshot(environment: Any) -> str:
         "done"
     )
     try:
-        ex = await environment.exec(cmd, timeout_sec=30)
+        ex = await environment.exec(_places.of(environment).text(cmd), timeout_sec=30)
         out = (ex.stdout or "").strip()
         if len(out) > MAX_REPO_SNAPSHOT_CHARS:
             out = out[:MAX_REPO_SNAPSHOT_CHARS] + "\n...[repo snapshot truncated]..."
-        return out or "(no /app, /task, or /workspace directory found)"
+        return out or _places.of(environment).text("(no /app, /task, or /workspace directory found)")
     except Exception as exc:
         return f"(repo snapshot failed: {exc})"
 
@@ -419,7 +420,7 @@ async def _snapshot_workspace_files(environment: Any) -> dict[str, str]:
     )
     snap: dict[str, str] = {}
     try:
-        ex = await environment.exec(cmd, timeout_sec=30)
+        ex = await environment.exec(_places.of(environment).text(cmd), timeout_sec=30)
         for line in (ex.stdout or "").splitlines():
             parts = line.split("\t")
             if len(parts) == 3:
@@ -488,7 +489,7 @@ async def _run_spec_author_round(
                     base_url,
                     model,
                     messages,
-                    PHASE0_TOOLS,
+                    _places.of(environment).tools(PHASE0_TOOLS),
                     "none" if is_last else "auto",
                     max_tokens,
                     600.0,
@@ -508,8 +509,20 @@ async def _run_spec_author_round(
         stats.total_out += int(usage.get("completion_tokens") or 0)
         stats.total_cache += int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
 
+        if res.get("finish_reason") == "length" and not is_last:
+            _toks = int(usage.get("completion_tokens") or 0)
+            if res.get("tool_calls"):
+                _tname = (res["tool_calls"][-1].get("function") or {}).get("name") or "bash"
+                _rec = f"Your previous response was discarded because it reached the output token limit after {_toks} tokens. It stopped inside the arguments of a `{_tname}` call, so no tool ran. Split long content or edits into several smaller tool calls."
+            elif not (res.get("content") or "").strip():
+                _rec = f"Your previous response was discarded because it reached the output token limit after {_toks} tokens. Use what you already have. Choose one concrete next step, a tool call or your answer, and do not restart the analysis."
+            else:
+                _rec = f"Your previous response was discarded because it reached the output token limit after {_toks} tokens. Give a shorter answer; put long content in a file with a tool call if needed."
+            messages.append({"role": "user", "content": _rec})
+            continue
+
         asst_msg: dict[str, Any] = {"role": "assistant", "content": res.get("content") or ""}
-        if res.get("reasoning_content") and not (res.get("finish_reason") == "length" and not res.get("tool_calls")):
+        if res.get("reasoning_content"):
             asst_msg["reasoning_content"] = res["reasoning_content"]
         if res.get("tool_calls"):
             asst_msg["tool_calls"] = res["tool_calls"]
@@ -697,7 +710,7 @@ async def run_plan_only(
     p0_dir.mkdir(parents=True, exist_ok=True)
     snapshot, before = await asyncio.gather(_collect_repo_snapshot(environment), _snapshot_workspace_files(environment))
     messages = [
-        {"role": "system", "content": PHASE0_WORKER_COMPACT_SYSTEM + PLAN_FOR_A_CALLER_WITH_TESTS},
+        {"role": "system", "content": _places.of(environment).text(PHASE0_WORKER_COMPACT_SYSTEM + PLAN_FOR_A_CALLER_WITH_TESTS)},
         {"role": "user", "content": f"## TASK INSTRUCTION\n{instruction}\n\n## REPO FILE LAYOUT (read-only snapshot)\n{snapshot}\n\n"
                                     "Read what you need of the project files (NEVER edit files), then stop calling tools and write `PROJECT_SPEC.md`."},
     ]
@@ -736,8 +749,9 @@ async def run_phase0_spec_gate(
         _snapshot_workspace_files(environment),
     )
 
-    worker_sys = PHASE0_WORKER_COMPACT_SYSTEM if compact else PHASE0_WORKER_SYSTEM
-    partner_sys = PHASE0_PARTNER_COMPACT_SYSTEM if compact else PHASE0_PARTNER_SYSTEM
+    here = _places.of(environment).text
+    worker_sys = here(PHASE0_WORKER_COMPACT_SYSTEM if compact else PHASE0_WORKER_SYSTEM)
+    partner_sys = here(PHASE0_PARTNER_COMPACT_SYSTEM if compact else PHASE0_PARTNER_SYSTEM)
     worker_msgs: list[dict[str, Any]] = [
         {"role": "system", "content": worker_sys},
         {
@@ -1026,13 +1040,13 @@ async def run_stage0_5_spikes(
     p0_dir = logs_dir / "phase0"
     p0_dir.mkdir(parents=True, exist_ok=True)
     try:
-        await environment.exec("mkdir -p /tmp/spikes", timeout_sec=15)
+        await environment.exec(_places.of(environment).text("mkdir -p /tmp/spikes"), timeout_sec=15)
     except Exception:
         pass
 
     before_files = await _snapshot_workspace_files(environment)
     spike_msgs: list[dict[str, Any]] = [
-        {"role": "system", "content": STAGE0_5_SPIKE_SYSTEM},
+        {"role": "system", "content": _places.of(environment).text(STAGE0_5_SPIKE_SYSTEM)},
         {
             "role": "user",
             "content": (
@@ -1040,9 +1054,9 @@ async def run_stage0_5_spikes(
                 f"## AGREED PROJECT_SPEC.md\n{phase0_result.project_spec}\n\n"
                 f"## AGREED TEST_SPEC.md\n{phase0_result.test_spec}\n\n"
                 f"Run ONLY the upfront pre-implementation spikes/probes listed in `PROJECT_SPEC.md` inside "
-                f"`/tmp/spikes/` (at most {max(1, max_turns - 1)} bash turns; NEVER edit `/app`, `/task`, or "
-                f"`/workspace`). Then stop calling tools and output `SETTLED_FACTS.md` opening with "
-                f"`SPIKES_GO`, `SPIKES_PIVOT`, or `SPIKES_INFEASIBLE`."
+                + _places.of(environment).text(f"`/tmp/spikes/` (at most {max(1, max_turns - 1)} bash turns; NEVER edit `/app`, `/task`, or `/workspace`). ")
+                + "Then stop calling tools and output `SETTLED_FACTS.md` opening with "
+                "`SPIKES_GO`, `SPIKES_PIVOT`, or `SPIKES_INFEASIBLE`."
             ),
         },
     ]
@@ -1085,7 +1099,7 @@ async def run_stage0_5_spikes(
     try:
         import base64 as _b64
         b64_sf = _b64.b64encode(settled_text.encode("utf-8")).decode("ascii")
-        await environment.exec(f"printf %s {b64_sf} | base64 -d > /tmp/settled_facts.md", timeout_sec=15)
+        await environment.exec(f"printf %s {b64_sf} | base64 -d > " + _places.of(environment).text("/tmp/settled_facts.md"), timeout_sec=15)
     except Exception:
         pass
     return Stage0_5SpikeResult(
@@ -1097,7 +1111,7 @@ async def run_stage0_5_spikes(
     )
 
 
-def format_agreed_contract(res: Phase0Result, spikes: Stage0_5SpikeResult | None = None) -> str:
+def format_agreed_contract(res: Phase0Result, spikes: Stage0_5SpikeResult | None = None, facts_at: str = "/tmp/settled_facts.md") -> str:
     """Format Phase 0 (+ Stage 0.5 spikes) outputs for pinning into coding Turn 1 (and surviving 200K relays)."""
     status = "AGREED BY WORKER, PARTNER & CRITIC" if res.agreed else (
         f"UNRESOLVED AFTER {res.rounds_used}/{res.max_rounds} ROUNDS — REVIEW CRITIC BLOCKERS FIRST"
@@ -1114,7 +1128,7 @@ def format_agreed_contract(res: Phase0Result, spikes: Stage0_5SpikeResult | None
     if spikes is not None and spikes.settled_facts.strip():
         parts.extend(
             [
-                f"### STAGE 0.5 VERIFIED SPIKE MEASUREMENTS & SETTLED FACTS ({spikes.verdict} | saved at /tmp/settled_facts.md)",
+                f"### STAGE 0.5 VERIFIED SPIKE MEASUREMENTS & SETTLED FACTS ({spikes.verdict} | saved at {facts_at})",
                 spikes.settled_facts.strip(),
             ]
         )

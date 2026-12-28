@@ -1,4 +1,4 @@
-"""The coder's notebook (2026-12-25). What was learned, how it is known, and what the others noted under it.
+"""The coder's notebook (Ted 2026-12-25; spec section 1, "The notebook"). What was learned, how it is known, and what the others noted under it.
 
 An item is never deleted or rewritten: a wrong one is crossed out with the reason. Pure Python, no model calls, no judgment of the words.
 CONTENT-JUDGMENT-REVIEWED: stores and prints what the coder, the critic and the mentor write; checks only that the required fields are there."""

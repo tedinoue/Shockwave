@@ -49,8 +49,9 @@ async def run_pipeline(**kw):
     if ho is not None:
         rec["test_results"].append(await ho())
     root = getattr(env, "root", None)
-    if root is not None:                      # the local stand-in container: a host folder
-        app = Path(root) / "app"
+    proj = getattr(env, "project_dir", None)
+    if root is not None or proj is not None:  # LocalEnv or HostEnv: a host folder
+        app = Path(proj) if proj is not None else Path(root) / "app"
         for rel, content in behavior.get("write", {}).items():
             p = app / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(content)
         for rel, content in behavior.get("modify", {}).items():
@@ -1128,3 +1129,46 @@ def test_cancel_without_docker_still_cancels(env, monkeypatch):
         return real(cmd, **k)
     monkeypatch.setattr(jobs.subprocess, "run", run)
     assert jobs.cancel(job)["state"] == "cancelled" and jobs.result(job)["state"] == "cancelled"
+
+
+def test_no_container_off_by_default(monkeypatch):
+    monkeypatch.delenv("SHOCKWAVE_NO_CONTAINER", raising=False)
+    assert not jobs._no_container()
+    monkeypatch.setenv("SHOCKWAVE_NO_CONTAINER", "0")
+    assert not jobs._no_container()
+    monkeypatch.setenv("SHOCKWAVE_NO_CONTAINER", "1")
+    assert jobs._no_container()
+
+
+def test_no_container_skips_docker_check_in_config_error(monkeypatch):
+    monkeypatch.delenv("SHOCKWAVE_JOBS_STUB", raising=False)
+    monkeypatch.delenv("SHOCKWAVE_JOBS_IMAGE", raising=False)
+    monkeypatch.setenv("SHOCKWAVE_JOBS_BASE_URL", "http://127.0.0.1:8091")
+    monkeypatch.setenv("SHOCKWAVE_JOBS_MODEL", "test-model")
+    monkeypatch.delenv("SHOCKWAVE_NO_CONTAINER", raising=False)
+    assert "Docker image" in jobs._config_error()
+    monkeypatch.setenv("SHOCKWAVE_NO_CONTAINER", "1")
+    assert jobs._config_error() == ""
+
+
+def test_no_container_runs_on_host_copy_and_names_switch_in_report(env, monkeypatch):
+    monkeypatch.setenv("SHOCKWAVE_NO_CONTAINER", "1")
+    behavior(env, modify={"a.py": "host edited\n"}, report="all good")
+    job = start_job(env, test_cmd="grep -q 'host edited' a.py")["job_id"]
+    done = poll_result(job)
+    assert done["state"] == "done", done
+    assert done["files"] == ["a.py"]
+    assert "SHOCKWAVE_NO_CONTAINER=1" in done["report"]
+    assert "all good" in done["report"]
+    assert (env["repo"] / "a.py").read_text() == "host edited\n"
+    assert not (env["dir"] / job / "work").exists()
+    assert not (env["dir"] / job / "tmp").exists()
+
+
+def test_no_container_rejects_new_symlinks(env, monkeypatch):
+    monkeypatch.setenv("SHOCKWAVE_NO_CONTAINER", "1")
+    behavior(env, link={"badlink": "/etc/hosts"})
+    job = start_job(env)["job_id"]
+    done = poll_result(job)
+    assert done["state"] == "not_good" and "badlink" in done["reason"]
+    assert not (env["repo"] / "badlink").exists()

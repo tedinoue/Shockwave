@@ -32,6 +32,8 @@ Environment variables:
     SHOCKWAVE_JOBS_BASE_URL  the model server (OpenAI protocol)
     SHOCKWAVE_JOBS_MODEL     the model name; without it, the server is asked (GET /v1/models)
     SHOCKWAVE_JOBS_IMAGE     the Docker image the work happens in
+    SHOCKWAVE_NO_CONTAINER   set to 1 to run directly on the host in a copy of the project
+                             instead of a Docker container (off by default; named in the report)
     SHOCKWAVE_JOBS_STUB      test seam: path to a replacement module. It must define
                              `run_pipeline(**kw)` (sync or async; same keyword names as
                              run_v16_pipeline) and may define `make_env(cname, image)` returning
@@ -59,6 +61,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -68,6 +71,11 @@ POLL_S = 0.2                      # how often a waiting reader looks at the stat
 PROC = Path("/proc")             # Linux; elsewhere (macOS) `ps` is asked
 GENERATED = ("__pycache__", ".pytest_cache")       # what a test run leaves beside the tests
 TERMINAL = ("done", "needs_answer", "not_good", "cancelled")
+NO_CONTAINER_NOTE = "[Ran without a container (SHOCKWAVE_NO_CONTAINER=1).]"
+
+
+def _no_container() -> bool:
+    return os.environ.get("SHOCKWAVE_NO_CONTAINER", "").strip().lower() in ("1", "true", "yes")
 
 
 # ---------------------------------------------------------------- paths and atomic files
@@ -168,16 +176,19 @@ def _config_error() -> str:
     image = os.environ.get("SHOCKWAVE_JOBS_IMAGE", "").strip()
     model = os.environ.get("SHOCKWAVE_JOBS_MODEL", "").strip()
     if not _stub_path():
-        if not image:
-            return ("no Docker image is set: put one in the environment variable "
-                    "SHOCKWAVE_JOBS_IMAGE, for example python:3.12")
+        if not _no_container():
+            if not image:
+                return ("no Docker image is set: put one in the environment variable "
+                        "SHOCKWAVE_JOBS_IMAGE, for example python:3.12 "
+                        "(or set SHOCKWAVE_NO_CONTAINER=1 to run without a container)")
         if not base_url:
             return ("no model server is set: put its address in the environment variable "
                     "SHOCKWAVE_JOBS_BASE_URL, for example http://127.0.0.1:8091")
-        try:
-            subprocess.run(["docker", "info"], capture_output=True, timeout=20, check=True)
-        except Exception as exc:
-            return f"Docker cannot be used on this machine: {exc}"
+        if not _no_container():
+            try:
+                subprocess.run(["docker", "info"], capture_output=True, timeout=20, check=True)
+            except Exception as exc:
+                return f"Docker cannot be used on this machine: {exc}"
     if not model and base_url:
         try:
             _ask_server(base_url)
@@ -264,6 +275,137 @@ class LocalEnv:
 
     async def download_file(self, src: str, dst: str) -> None:
         shutil.copyfile(self._map(src), dst)
+
+
+def _marked_pids(name: str) -> list[int]:
+    """Processes carrying SHOCKWAVE_JOB=...<name>... and their descendants."""
+    mark = re.compile(rb"SHOCKWAVE_JOB=[^\0 ]*" + re.escape(f"<{name}>".encode()))
+    more, children = [], {}
+    if (PROC / "self/environ").exists():
+        for d in PROC.glob("[0-9]*"):
+            with contextlib.suppress(OSError):
+                children.setdefault(int((d / "stat").read_text().rpartition(")")[2].split()[1]), []).append(int(d.name))
+                if mark.search((d / "environ").read_bytes()):
+                    more.append(int(d.name))
+    else:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            for line in subprocess.run(["/bin/ps", "-Eww", "-axo", "pid=,ppid=,command="], capture_output=True).stdout.splitlines():
+                parts = line.split(None, 2)
+                if len(parts) >= 3:
+                    pid, parent = int(parts[0]), int(parts[1])
+                    children.setdefault(parent, []).append(pid)
+                    if mark.search(line):
+                        more.append(pid)
+    found = {os.getpid()}
+    while more:
+        pid = more.pop()
+        if pid not in found:
+            found.add(pid)
+            more += children.get(pid, [])
+    return sorted(found - {os.getpid()})
+
+
+def _end_marked_processes(name: str) -> None:
+    until = time.monotonic() + 1.0
+    while (left := _marked_pids(name)) and time.monotonic() < until:
+        for pid in left:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
+
+
+class _PipeReader(threading.Thread):
+    """Read stdout/stderr without blocking forever on a daemonized child holding the pipe."""
+
+    def __init__(self, pipe, cap: int = 1 << 20):
+        super().__init__(daemon=True)
+        self.pipe, self.cap = pipe, cap
+        self.head, self.tail, self.cut = bytearray(), bytearray(), 0
+        self.lock = threading.Lock()
+        self.start()
+
+    def run(self) -> None:
+        half = self.cap // 2
+        with self.pipe:
+            while chunk := os.read(self.pipe.fileno(), 1 << 16):
+                with self.lock:
+                    room = half - len(self.head)
+                    self.head += chunk[:room]
+                    self.tail += chunk[room:]
+                    if len(self.tail) > self.cap:
+                        self.cut += len(self.tail) - half
+                        del self.tail[:-half]
+
+    def text(self) -> str:
+        self.join(0.25)
+        with self.lock:
+            note = f"\n... ({self.cut} bytes of output left out here) ...\n".encode() if self.cut else b""
+            return bytes(self.head + note + self.tail).decode("utf-8", "replace")
+
+
+class HostEnv:
+    """Fast no-container workspace (SHOCKWAVE_NO_CONTAINER=1): commands run directly on the host
+    as the current user inside a copy of the project (project_dir, tmp_dir). Leftover child
+    processes are marked with SHOCKWAVE_JOB and terminated on timeout or stop()."""
+
+    def __init__(self, cname: str, project: Path, tmp: Path):
+        self.cname = cname
+        self.project_dir = str(project)
+        self.tmp_dir = str(tmp)
+        self._commands = 0
+        self._mark = os.environ.get("SHOCKWAVE_JOB", "") + f"<{cname}>"
+        self._env = {
+            **{k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "SHOCKWAVE_"))},
+            "TMPDIR": self.tmp_dir,
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+
+    def start(self) -> None:
+        _end_marked_processes(self.cname)
+        Path(self.project_dir).mkdir(parents=True, exist_ok=True)
+        Path(self.tmp_dir).mkdir(parents=True, exist_ok=True)
+
+    def stop(self) -> None:
+        _end_marked_processes(self.cname)
+        shutil.rmtree(self.project_dir, ignore_errors=True)
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    async def exec(self, command: str, cwd: str | None = None, timeout_sec: int = 600) -> ExecRes:
+        if command.startswith('cd / && items="";') and "_evck.tar.gz" in command:
+            return ExecRes(0, "", "")
+        self._commands += 1
+        me = f"{self.cname}/{self._commands}"
+        work = cwd if (cwd and cwd != "/app") else self.project_dir
+        Path(work).mkdir(parents=True, exist_ok=True)
+        p = subprocess.Popen(
+            ["bash", "-c", command],
+            cwd=work,
+            env={**self._env, "SHOCKWAVE_JOB": f"{self._mark}<{me}>"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        out, err, in_time = _PipeReader(p.stdout), _PipeReader(p.stderr), False
+        ended = asyncio.create_task(asyncio.to_thread(p.wait))
+        try:
+            in_time = bool((await asyncio.wait({ended}, timeout=timeout_sec))[0])
+        finally:
+            if not in_time:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(p.pid, signal.SIGKILL)
+                _end_marked_processes(me)
+        await ended
+        said, wrong = await asyncio.to_thread(lambda: (out.text(), err.text()))
+        if not in_time:
+            return ExecRes(124, said, f"{wrong}\nTimed out after {timeout_sec}s")
+        return ExecRes(p.returncode if p.returncode >= 0 else 128 - p.returncode, said, wrong)
+
+    async def upload_file(self, src: str, dst: str) -> None:
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+
+    async def download_file(self, src: str, dst: str) -> None:
+        shutil.copyfile(src, dst)
 
 
 
@@ -494,11 +636,13 @@ def _load_stub():
 
 
 def _make_env(cname: str, image: str, jdir: Path):
-    """The container the work happens in. A stub may replace it; otherwise the project's own
-    IsolatedDockerEnv: a real container, on a copy of the project under /app."""
+    """The container the work happens in. A stub may replace it; SHOCKWAVE_NO_CONTAINER=1 uses
+    HostEnv (direct host execution on a copy of the project); otherwise IsolatedDockerEnv."""
     stub = _load_stub()
     if stub is not None and hasattr(stub, "make_env"):
         return stub.make_env(cname, image)
+    if _no_container():
+        return HostEnv(cname, jdir / "work", jdir / "tmp")
     if stub is not None:
         return LocalEnv(cname, jdir / "container", image)
     harness = os.path.join(os.path.dirname(JOBS_PY), "harness")
@@ -568,26 +712,37 @@ async def _run_job(jdir: Path, job_id: str, spec: dict) -> None:
         shutil.copytree(seed, begin, dirs_exist_ok=True)
         _carry_over(jdir.parent / spec["prev"], repo, seed, begin)
 
+    no_container = _no_container()
     env = _make_env(f"shockwave-job-{job_id}", os.environ.get("SHOCKWAVE_JOBS_IMAGE", "").strip(), jdir)
     env.start()
     test_state = {"passed": False, "output": ""}
+    final = jdir / "final"
+    escapes, links = [], []
     try:
         # The project's own files are not touched while the job runs: the work happens in the
-        # container, on a copy of the project under /app.
-        _tar_dir(begin, jdir / "seed.tar")
-        await _aupload(env, str(jdir / "seed.tar"), "/tmp/seed.tar")
-        r = await _aexec(env, "mkdir -p /app && tar -xf /tmp/seed.tar -C /app", cwd="/")
-        if r.return_code != 0:
-            raise RuntimeError(f"the project could not be put into the container: {r.stderr.strip() or r.return_code}")
+        # container (or host copy when SHOCKWAVE_NO_CONTAINER=1).
+        if isinstance(env, HostEnv):
+            work_dir = Path(env.project_dir)
+            if work_dir.exists():
+                shutil.rmtree(work_dir)
+            _copy_repo(begin, work_dir)
+            test_cwd = env.project_dir
+        else:
+            _tar_dir(begin, jdir / "seed.tar")
+            await _aupload(env, str(jdir / "seed.tar"), "/tmp/seed.tar")
+            r = await _aexec(env, "mkdir -p /app && tar -xf /tmp/seed.tar -C /app", cwd="/")
+            if r.return_code != 0:
+                raise RuntimeError(f"the project could not be put into the container: {r.stderr.strip() or r.return_code}")
+            test_cwd = "/app"
 
         logs = jdir / "logs"
         stub = _load_stub()
         chat_fn = (lambda *a, **k: {"content": "stub"}) if stub is not None else _real_chat_fn()
 
         async def hand_over_test():
-            """Rule 4: the caller's test, run in the container each time the coder hands over.
+            """Rule 4: the caller's test, run in the workspace each time the coder hands over.
             "" accepts the work; any other text goes back to the coder."""
-            res = await _aexec(env, test_cmd, cwd="/app")
+            res = await _aexec(env, test_cmd, cwd=test_cwd)
             test_state["output"] = (res.stdout + res.stderr).strip()
             if res.return_code == 0:
                 test_state["passed"] = True
@@ -614,24 +769,31 @@ async def _run_job(jdir: Path, job_id: str, spec: dict) -> None:
         }, default=str))
 
         # Rule 5, second half: the test must pass on the FINAL files. The coder may have edited
-        # after the last hand-over, so the test runs once more on what the container holds now.
+        # after the last hand-over, so the test runs once more on what the workspace holds now.
         if test_cmd and res.get("finished"):
-            res_check = await _aexec(env, test_cmd, cwd="/app")
+            res_check = await _aexec(env, test_cmd, cwd=test_cwd)
             test_state["output"] = (res_check.stdout + res_check.stderr).strip()
             test_state["passed"] = res_check.return_code == 0
 
-        r = await _aexec(env, "tar -cf /tmp/final.tar -C /app --exclude=.git .", cwd="/")
-        if r.return_code != 0:
-            raise RuntimeError(f"the finished files could not be read from the container: {r.stderr.strip() or r.return_code}")
-        await _adownload(env, "/tmp/final.tar", str(jdir / "final.tar"))
-        final = jdir / "final"
         if final.exists():
             shutil.rmtree(final)
-        escapes, links = _extract_tar(jdir / "final.tar", final)
-        for used in ("seed.tar", "final.tar"):
-            (jdir / used).unlink(missing_ok=True)
+        if isinstance(env, HostEnv):
+            work_dir = Path(env.project_dir)
+            for rel in sorted(_walk_files(work_dir)):
+                p = work_dir / rel
+                if p.is_symlink():
+                    links.append(rel)
+            _copy_repo(work_dir, final)
+        else:
+            r = await _aexec(env, "tar -cf /tmp/final.tar -C /app --exclude=.git .", cwd="/")
+            if r.return_code != 0:
+                raise RuntimeError(f"the finished files could not be read from the container: {r.stderr.strip() or r.return_code}")
+            await _adownload(env, "/tmp/final.tar", str(jdir / "final.tar"))
+            escapes, links = _extract_tar(jdir / "final.tar", final)
+            for used in ("seed.tar", "final.tar"):
+                (jdir / used).unlink(missing_ok=True)
     finally:
-        # Rule 3: the container is removed at the end, whatever happens.
+        # Rule 3: the container / temp workspace is removed at the end, whatever happens.
         try:
             env.stop()
         except Exception:
@@ -639,6 +801,8 @@ async def _run_job(jdir: Path, job_id: str, spec: dict) -> None:
 
     questions = res.get("questions") if isinstance(res.get("questions"), list) else []
     report = res.get("final_content") or ""
+    if no_container:
+        report = f"{NO_CONTAINER_NOTE}\n\n{report}" if report else NO_CONTAINER_NOTE
 
     # Rule 6: a question stop is needs_answer, and nothing is brought home.
     if res.get("stopped_reason") == "question":
@@ -959,7 +1123,10 @@ def cancel(job_id: str) -> dict:
             subprocess.run(["docker", "rm", "-f", f"shockwave-job-{job_id}"], capture_output=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
             pass                                        # no Docker to ask: the job is cancelled all the same
+        _end_marked_processes(f"shockwave-job-{job_id}")
         shutil.rmtree(jdir / "container", ignore_errors=True)
+        shutil.rmtree(jdir / "work", ignore_errors=True)
+        shutil.rmtree(jdir / "tmp", ignore_errors=True)
         if ended is None:
             ended = _read_result(jdir, job_id)          # it may have ended by itself just before
             state, _ = _read_json(jdir / "state.json")

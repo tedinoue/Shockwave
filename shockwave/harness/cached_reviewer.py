@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prong 2 — Between-Turns Cached Full-Prefix Reviewer Fork (Shockwave v16).
+"""Prong 2 — Between-Turns Cached Full-Prefix Reviewer Fork (Cal #20756, Terry #20832).
 
 CONTENT-JUDGMENT-REVIEWED: only checks the exact protocol words (the critic's PASS, the mentor's PROGRESS / STUCK) and suppressed-tool/heading role-slip plumbing; never evaluates or scores LLM prose.
 
@@ -58,7 +58,27 @@ REVIEWER_TAIL_PROMPT = (
     "facts and let the worker decide. Keep under 200 words. Do not praise."
 )
 
-# The mentor judges progress and, when the worker is stuck, gives a new approach (2026-12-24). The caller counts the verdicts. The verdict and the idea are separate jobs: while only STUCK could carry an idea, the mentor wrote
+# On our own jobs (`may_ask=True`) there is no hidden grader or exam score; swap only those false contest phrases and keep every audit point intact.
+_OWN_JOB_CRITIC_SWAPS = (
+    ("so their solution passes the hidden grader, which neither of you can see.",
+     "so their solution satisfies every requirement of the job."),
+    ("no high-likelihood zero-score gap remains",
+     "no concrete failure or omission remains"),
+    ("state the zero-score failure mode explicitly;",
+     "state the concrete failure mode explicitly;"),
+)
+
+
+def _reviewer_tail(own_job: bool) -> str:
+    tail = REVIEWER_TAIL_PROMPT
+    if own_job:
+        for old, new in _OWN_JOB_CRITIC_SWAPS:
+            assert old in tail, old
+            tail = tail.replace(old, new)
+    return tail
+
+# The mentor judges progress and, when the worker is stuck, gives a new approach (Ted 2026-12-24; spec section 1, "The mentor stops a run that is
+# spinning"). The caller counts the verdicts. The verdict and the idea are separate jobs: while only STUCK could carry an idea, the mentor wrote
 # "STUCK - but the very last probe cracked it" and would have ended a run six minutes before it was solved (replays of 12-24).
 MENTOR_TAIL_PROMPT = (
     "[MENTOR — DO NOT CALL TOOLS, DO NOT CONTINUE THE WORK]\n"
@@ -87,7 +107,7 @@ MENTOR_JUDGE_LATE = (
 MENTOR_SUGGESTED = "\nYou have already suggested the following. None of it counts as new:\n"
 
 
-# The job text word for word as the last thing before the critic's question (2026-12-26: "why not make it work against the job text?"). Replies at saved moments, five each:
+# The job text word for word as the last thing before the critic's question (Ted 2026-12-26 14:12: "why not make it work against the job text?"). Replies at saved moments, five each:
 # the log of refused calls, a real fault named in 5 of 5 (without it 1 of 5); a right job, PASS in 5 of 5 (3 of 5). EXPERIMENTS.md, job_end.
 CRITIC_JOB = """
 
@@ -155,7 +175,7 @@ def _is_role_slip(text: str, tools_suppressed: int) -> bool:
     low = stripped.lower()
     if stripped.startswith("## Competing Strategies"):
         return True
-    # Structural role-slip only (no prose phrase checks).
+    # Structural role-slip only (no prose phrase checks per Pons #21234).
     if low.startswith("<function_results>"):
         return True
     return False
@@ -180,6 +200,7 @@ def run_cached_reviewer(
     late_minutes: int = 0,
     notebook: str = "",
     job: str = "",
+    own_job: bool = False,
 ) -> ReviewerResult:
     """Run one between-turns full-prefix reviewer call without mutating `messages` or dispatching tools.
 
@@ -187,7 +208,7 @@ def run_cached_reviewer(
     router route, headers, tools, and chat-template prefix for 99.9%+ Basalt KV reuse.
     """
     judge = MENTOR_JUDGE_LATE.replace("{minutes}", str(late_minutes)) if late_minutes else MENTOR_JUDGE.replace("{turns}", str(since_turns or "few"))
-    tail = MENTOR_TAIL_PROMPT.replace("{judge}", judge) if role == "mentor" else REVIEWER_TAIL_PROMPT
+    tail = MENTOR_TAIL_PROMPT.replace("{judge}", judge) if role == "mentor" else _reviewer_tail(own_job)
     if role == "mentor" and suggested:
         tail += MENTOR_SUGGESTED + "\n".join(f"{i}. {t}" for i, t in enumerate(suggested, 1))
     if notebook:

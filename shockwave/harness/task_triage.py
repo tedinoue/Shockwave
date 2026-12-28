@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Automatic 3-Tier Task Triage & Dynamic Scaling Plan (Shockwave v16.1, 2026-12-21).
+"""Automatic 3-Tier Task Triage & Dynamic Scaling Plan (Shockwave v16.1, Ted 2026-12-21).
 
 CONTENT-JUDGMENT-REVIEWED: parses only the structured triage protocol fields (`TIER:`, `NEEDS_SPIKES:`,
 `NEEDS_PROVENANCE_AUDIT:`, `REASON:`); never scores LLM prose or code quality with regex.
 
-Zero caller knobs: combines a fast (~0.5s) read-only workspace profile with a single
+Zero caller knobs (`#17696`): combines a fast (~0.5s) read-only workspace profile with a single
 cold LLM triage call (~5-15s) to route each task to the proportional verification tier:
   - TIER_1_FAST:     the method is plain from the request (pure function, script, localized small bugfix) ->
                      skip Stage 0 and Stage 0.5; Turn-1 5-bullet checklist.
-  - TIER_2_STANDARD: the method has to be found or argued first, however short the program (2026-12-24: judge
+  - TIER_2_STANDARD: the method has to be found or argued first, however short the program (Ted 2026-12-24: judge
                      difficulty, not size), or a multi-file module -> compact <=45-line Stage 0
                      (max 2 rounds), conditional Stage 0.5 only if empirical unknowns exist.
   - TIER_3_DEEP:     multi-service / distributed / strict SLA / external standard / long-horizon ->
@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import model_settings as _ms
+import places as _places
 
 
 VALID_TIERS = ("TIER_0_DIRECT", "TIER_1_FAST", "TIER_2_STANDARD", "TIER_3_DEEP")
@@ -293,9 +294,12 @@ async def collect_workspace_profile(environment: Any) -> WorkspaceProfile:
         "'file_sample': files, 'infra_markers': sorted(markers)[:20], 'running_procs': procs}))\n"
         "PY"
     )
+    here = _places.of(environment)
+    if here.project:                # a git worktree: its .git is a file, and no file of the project
+        cmd = cmd.replace("for fn in sorted(fns):", "for fn in sorted(f for f in fns if f != '.git'):")
     prof = WorkspaceProfile()
     try:
-        ex = await environment.exec(cmd, timeout_sec=15)
+        ex = await environment.exec(_places.of(environment).text(cmd), timeout_sec=15)
         raw = (ex.stdout or "").strip()
         # Locate last JSON object line in case shell printed anything before it
         for line in reversed(raw.splitlines()):
@@ -307,7 +311,7 @@ async def collect_workspace_profile(environment: Any) -> WorkspaceProfile:
                 prof.total_bytes = int(data.get("total_bytes") or 0)
                 prof.file_sample = list(data.get("file_sample") or [])
                 prof.infra_markers = list(data.get("infra_markers") or [])
-                prof.running_procs = list(data.get("running_procs") or [])
+                prof.running_procs = [] if here.project else list(data.get("running_procs") or [])          # on a machine of ours they are everybody's, not the project's
                 break
     except Exception as exc:
         prof.raw_summary = f"(workspace probe failed: {exc})"
@@ -470,7 +474,7 @@ async def run_task_triage(
         raw_content = f"ERROR: {exc}"
 
     tier, needs_spikes, needs_prov, reason, fb = parse_triage_response(raw_content)
-    # Guard (v16.4): keep self-contained 0/1-file puzzles without infra/external-standard
+    # Guard (v16.4, Pons #21246): keep self-contained 0/1-file puzzles without infra/external-standard
     # requirements out of TIER_3_DEEP (prevents 100-min abc390_f-style Phase 0 over-routing).
     if (
         tier == "TIER_3_DEEP"

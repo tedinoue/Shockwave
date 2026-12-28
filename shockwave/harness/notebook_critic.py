@@ -1,6 +1,6 @@
-"""The critic's check of one notebook item (2026-12-25, step 2): a conversation of its own, a few short commands in a folder of its own.
+"""The critic's check of one notebook item (Ted 2026-12-25; spec section 1, "The notebook", step 2): a conversation of its own, a few short commands in a folder of its own.
 
-That a claim could not be broken does not mean that it is verified, so CERTIFIED and HOLDS SO FAR are different verdicts.
+Ted 05:43: that a claim could not be broken does not mean that it is verified, so CERTIFIED and HOLDS SO FAR are different verdicts.
 CONTENT-JUDGMENT-REVIEWED: the model gives the verdict through a tool with fixed words; this file runs commands and passes the words on."""
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import json
 import shlex
 import time
 from typing import Any
+
+import places as _places
 
 VERDICTS = ("CERTIFIED", "HOLDS SO FAR", "REFUTED", "TOO BROAD", "NOT SETTLED")
 MAX_COMMANDS = 8
@@ -53,15 +55,16 @@ async def check_item(*, item: str, number: int, instruction: str, environment: A
         return await _check_item(item=item, number=number, instruction=instruction, environment=environment, chat_fn=chat_fn, base_url=base_url, model=model, effort=effort)
     finally:
         try:
-            await environment.exec(f"pkill -9 -f '[/]tmp/critic_{number}/' ; rm -rf /tmp/critic_{number}", timeout_sec=20)
+            folder = _places.of(environment).text(f"/tmp/critic_{number}")
+            await environment.exec(f"pkill -9 -f '[/]{folder[1:]}/' ; rm -rf {folder}", timeout_sec=20)
         except Exception:
             pass
 
 
 async def _check_item(*, item: str, number: int, instruction: str, environment: Any, chat_fn: Any, base_url: str, model: str, effort: str) -> dict[str, Any]:
     """{"verdict", "note", "not_covered", "should_read", "commands", "tokens", "wall_s", "log"}. A check that breaks raises; the caller logs it and the item stays unchecked."""
-    folder, t0, tokens, log, used = f"/tmp/critic_{number}", time.monotonic(), 0, [], 0
-    m: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM.replace("{folder}", folder)},
+    folder, t0, tokens, log, used = _places.of(environment).text(f"/tmp/critic_{number}"), time.monotonic(), 0, [], 0
+    m: list[dict[str, Any]] = [{"role": "system", "content": _places.of(environment).text(SYSTEM).replace("{folder}", folder)},
                                {"role": "user", "content": f"THE TASK\n{instruction}\n\nTHE NOTEBOOK ITEM TO CHECK\n{item}"}]
     sig = inspect.signature(chat_fn).parameters
     kw = {k: v for k, v in {"reasoning_effort": effort, "reasoning_budget_tokens": THINKING}.items() if k in sig}

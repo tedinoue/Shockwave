@@ -4,7 +4,7 @@
 
 With Shockwave 0.21.1, **Qwen4-35B-A3B on a single NVIDIA DGX Spark answers 397 of 432 exam questions correctly (91.9%)**. The exam covers contest programming, Python functions, competition maths and graduate science. No cloud model is involved, and there is no cost per token.
 
-**The current public release is 0.23.0** (December 27, 2026). The version before it, 0.22.0, was compared with 0.21.1 on ten coding jobs from our own work (18% fewer tokens, fewer mistakes): [the comparison](#ten-real-jobs-0220-against-0211). On December 27–28 we ran **Muse-Glimmer-1.5-30B (NVFP4)** on Shockwave 0.24.3 across eight real coding jobs (256/258 vs Qwen4's 252/258 in less than half the tokens and time) and across the **full 432-question exam** (**392/432** in 2.00M tokens vs Qwen4's 4.59M — **2.29× fewer tokens** overall, **5.6× fewer** on contest programming): [Muse against Qwen4](#eight-real-jobs-muse-glimmer-15-30b-against-qwen4-35b-a3b).
+**The current release is 0.24.4** (December 28, 2026). The version before 0.23.0 (0.22.0) was compared with 0.21.1 on ten coding jobs from our own work (18% fewer tokens, fewer mistakes): [the comparison](#ten-real-jobs-0220-against-0211). On December 27–28 we ran **Muse-Glimmer-1.5-30B (NVFP4)** on Shockwave 0.24.3 across eight real coding jobs (256/258 vs Qwen4's 252/258 in less than half the tokens and time) and across the **full 432-question exam** (**392/432** in 2.00M tokens vs Qwen4's 4.59M — **2.29× fewer tokens** overall, **5.6× fewer** on contest programming): [Muse against Qwen4](#eight-real-jobs-muse-glimmer-15-30b-against-qwen4-35b-a3b).
 
 ## Results
 
@@ -199,6 +199,30 @@ Shockwave has two parts that work together or alone.
 Shockwave can be the coder in your own agent setup. Your agent gives it a job. Where a sentence can be read two ways, Shockwave can build the likelier reading and send back the finished work together with a question. It does not catch every such sentence. The question is structured data: the sentence, a concrete case, and what each reading would give. Your agent answers, or asks for a change, and the same job goes on with the same conversation and files. A person in a chat can do the same.
 
 Agents reach it through four MCP tools: start a job, read its result and questions, continue it, cancel it. Python programs can call it directly. **[The guide](docs/AGENT_MODE.md)** covers the setup, our results so far and the limits, and [examples/agent_mode.py](examples/agent_mode.py) is a complete program to start from.
+
+### Why jobs run in a container (and how to turn it off)
+
+By default, Shockwave runs every background job inside a Docker container with no network (`--network none`), on a copy of your project. An autonomous coder runs arbitrary shell commands — tests, linters, one-off scripts — and a container keeps a stray command or test bug from touching files outside the project, reading credentials, reaching the network, or leaving processes behind.
+
+**What it costs.** Measured deterministically on this version on a single Linux workstation (a 3.5 MB, ~100-file repository, 10 shell commands):
+
+| Mode | Start + copy in | 10 commands | Copy out + stop | Total overhead |
+|---|---:|---:|---:|---:|
+| Docker container (default) | 0.32 s | 0.60 s (60 ms/cmd) | 0.18 s | **1.09 s** |
+| `SHOCKWAVE_NO_CONTAINER=1` | 0.02 s | 0.16 s (16 ms/cmd) | 0.03 s | **0.22 s** |
+
+On small projects, the container adds about one second of fixed overhead — negligible next to model inference time. The container's real friction is on large repositories (tar copy in and out) or projects that depend on host-installed toolchains, virtualenvs, or local binaries you do not want to bake into a Docker image.
+
+**Running without a container.** Set `SHOCKWAVE_NO_CONTAINER=1` in the environment. It works identically for the MCP tools, the command line (`shockwave/jobs.py`), and Python (`shockwave.jobs.start`). It is **off by default**, and every job run this way notes `[Ran without a container (SHOCKWAVE_NO_CONTAINER=1).]` at the top of its report.
+
+**What the switch gives up.** Commands run directly on your host as your own user, with your network and filesystem visible to any command the coder or your tests run. Shockwave still works on a temporary copy of the project (bringing changes back only if tests pass and no new symlinks were created) and terminates leftover child processes on timeout or exit, but it does **not** sandbox the host. Use it only when you trust the project and want to skip Docker.
+
+### New in 0.24.4
+
+- **Optional fast no-container mode (`SHOCKWAVE_NO_CONTAINER=1`).** Works for MCP tools, CLI, and Python; off by default and named in the report.
+- **Tuned `Muse-Glimmer-1.5` profile** in `shockwave_models.toml` (`small_task = low`, `medium_task = medium`, `large_task = xhigh`, `watchers = low`, `direct.multiple_choice = high / 32K`, `direct.other = xhigh / 61K`).
+- **Watcher effort wiring & trace logging:** critics and mentors now honor `coding.watchers` from `shockwave_models.toml`, and every step logs its active effort level.
+- **Prompt alignment & defensive cut-off recovery:** resolved six prompt contradictions across lanes, and added tailored recovery when a completion hits the output token limit (`finish_reason == "length"`) so truncated tool calls are discarded instead of executed.
 
 ### New in 0.23.0
 

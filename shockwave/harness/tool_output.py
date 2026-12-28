@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import places as _places
+
 MAX_INLINE_TOOL_CHARS = 30_000
 DEGENERATE_LOG_CAP = 2 * 1024 * 1024
 
@@ -37,7 +39,7 @@ async def spill_large_tool_output(
     if len(combined) <= inline_cap:
         return combined, False
     safe_tag = re.sub(r"[^a-zA-Z0-9_.-]+", "_", tag)[:40]
-    spill_path = f"/tmp/sw_tool_out_{safe_tag}.txt"
+    spill_path = _places.of(environment).text("/tmp") + f"/sw_tool_out_{safe_tag}.txt"
     import tempfile
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as tf:
         tf.write(combined)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""tbench_shockwave_agent_v16.py — Human-Team Coding Agent (Shockwave v16, 2026-12-21).
+"""tbench_shockwave_agent_v16.py — Human-Team Coding Agent (Shockwave v16, Ted 2026-12-21).
 
 CONTENT-JUDGMENT-REVIEWED: only checks protocol verdict sentinels (`AGREED`, `SPIKES_*`, `PASS`), role-slip plumbing, and the 2 MB cap on a command's output; never parses/scores LLM prose.
 
-Implements the domain-general team architecture:
+Implements the domain-general team architecture (`../shockwave-coding-mode-spec.md`):
   - Stage 0:   Blind Worker `PROJECT_SPEC.md` + blind Partner `TEST_SPEC.md` (with Source & Assumption
                Ledger: `[VERIFIED]` / `[DERIVED]` / `[ASSUMED — UNVERIFIED]`) -> sequential Round 2+
                revisions -> Cold Critic 6-lens alignment -> explicit Final Wrap-Up Round (`max_rounds=4`).
@@ -13,8 +13,8 @@ Implements the domain-general team architecture:
                preserved verbatim across `200K` relays, warm Critic/Mentor tactical coaching, per-event
                multi-root checkpoints (`/app`, `/task`, `/workspace`).
 
-There is no final check by a model. The cold sign-off was removed on 2026-12-24: do not add one, or anything like it, unless
-its value is definitively proven.
+There is no final check by a model. Ted scrapped the cold sign-off on 2026-12-24: do not add one, or anything like it, unless
+its value is definitively proven (spec section 1, "Scrapped: the cold sign-off").
 """
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ import notebook as _nb
 import notebook_critic as _nc
 import phase0_spec_gate as _p0
 import task_triage as _tt
+import places as _places
 import tool_output as _out
 from epoch_compactor import (
     RELAY_NOTEBOOK_PROMPT as _RELAY_NOTEBOOK_PROMPT,
@@ -60,12 +61,12 @@ from epoch_compactor import (
     should_relay as _should_relay,
 )
 
-DEFAULT_BASE_URL = os.environ.get("SHOCKWAVE_URL") or os.environ.get("SPARK_SHOCKWAVE_URL", "http://127.0.0.1:8001")
+DEFAULT_BASE_URL = os.environ.get("SPARK_SHOCKWAVE_URL", "http://100.82.216.125:8001")
 DEFAULT_MODEL = "qwen4-35b-a3b-auto"
 DEGENERATE_LOG_CAP = 2 * 1024 * 1024
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
-VERSION = "0.23.0"
-# The mentor stops a run that is spinning (2026-12-24). It gives the verdict, this file counts.
+VERSION = "0.24.4"
+# The mentor stops a run that is spinning (Ted 2026-12-24; spec section 1). It gives the verdict, this file counts.
 MENTOR_TRIES = 2          # new approaches in a row that may fail
 NOTES_THINKING = 4096             # thinking tokens for the notes of a memory reset; without a limit the reply can be all thinking and no notes
 WRAP_UP_TURNS = 10        # turns the coder still has once it is told to wrap up
@@ -78,16 +79,17 @@ WRAP_UP_NOTE = (
     "quick check, and hand over now. If it is not right or not complete, say UNRESOLVED, name what fails, and say what you would try next. "
     "Turns left: "
 )
-# Binding rules (2026-12-24), each against a failure found in the runs of 12-23. The coder gets
+# Binding rules, Ted 2026-12-24, each against a failure found in the runs of 12-23 (spec section 1, "The four coder rules"). The coder gets
 # them outside the fast lane only: small jobs must not slow down. In the task message, because this model ignored the same words in the system prompt.
+PLAN_HOLDS = " Where the task is silent or looser, the plan holds."        # not where somebody can be asked (contradicts ASK_RULE)
 CODER_RULES = (
     '[WORKING RULES - THESE BIND ALL WORK ON THIS TASK, INCLUDING WHAT IS ALREADY WRITTEN]\n'
-    '- ' + _p0.METHOD_RULE + ' Write the justification in your reply, where the critic reads it: why the method is right for every input the task allows.\n'
+    '- ' + _p0.METHOD_RULE + ' Write the justification in your reply, where the critic reads it: why the method is right for every input the task allows. Plain building with no method to argue needs no formal proof.\n'
     "- The spec's requirements, including time targets, are binding. Later notes and advice do not override them. If you were given a plan (`PROJECT_SPEC.md`, "
-    "`TEST_SPEC.md`): where it contradicts a sentence of the task, follow the task and say so. Where the task is silent or looser, the plan holds.\n"
+    "`TEST_SPEC.md`): where it contradicts a sentence of the task, follow the task and say so." + PLAN_HOLDS + "\n"
     "- Does the task state how large the input can be, or how fast the solution must be? If it states a size but no time: finish within 5 seconds at that size, and time the final solution there, on the worst shapes you can think of. "
     "If it says nothing about size, speed or load: do not invent a size. Keep the simplest correct solution, run no tests of speed, recursion limits or huge inputs, and do not rewrite working code for them.\n"
-    '- If choosing between alternative solutions, choose the most efficient one that satisfies the spec. Efficient means how its time grows with input size.\n'
+    '- When the task states a size, speed or load target, or when choosing between equally simple alternatives, choose the most efficient one that satisfies the spec. Efficient means how its time grows with input size.\n'
     + _ask.WARNINGS + '\n'
     '- Do not limit the inputs, or any value inside your method, unless the spec allows it or you have tested past the limit.\n'
 )
@@ -126,12 +128,12 @@ V16_SYSTEM_PROMPT = (
     "3. notebook(action, ...): for long work only; you will be told when to keep it.\n\n"
     "DISCIPLINE:\n"
     "- Implement cleanly against the agreed `PROJECT_SPEC.md`, honoring every verified measurement in "
-    "`SETTLED_FACTS.md` and every strict metric in `TEST_SPEC.md` (never weaken a metric).\n"
+    "`SETTLED_FACTS.md` and every strict metric from the task in `TEST_SPEC.md` (never weaken a task metric; where the plan contradicts the task, follow the task).\n"
     "- For files longer than ~150 lines, write in modular chunks (`cat >` then `cat >>`) so no tool call hits "
     "output-token truncation.\n"
     "- Do NOT invent speculative side-quests outside the agreed contract. Once your implementation passes "
     "your checks against `TEST_SPEC.md`, stop calling tools and summarize your changes. "
-    "Nobody checks the work after you, so run every acceptance check in `TEST_SPEC.md` yourself first."
+    "Run every acceptance check in `TEST_SPEC.md` yourself first."
 )
 
 # Without spikes there is no file of settled facts. A coder that was told of one looked for it, noted that it is missing, and the critic checked that note (2026-12-25).
@@ -142,7 +144,8 @@ for _old, _new in (
      "saved at `/tmp/PROJECT_SPEC.md`, `/tmp/TEST_SPEC.md`, and `/tmp/settled_facts.md`.",
      "Your team has already completed Stage 0 (agreed `PROJECT_SPEC.md` + independent `TEST_SPEC.md`), pinned in your initial context and "
      "saved at `/tmp/PROJECT_SPEC.md` and `/tmp/TEST_SPEC.md`."),
-    ("honoring every verified measurement in `SETTLED_FACTS.md` and every strict metric in `TEST_SPEC.md`", "honoring every strict metric in `TEST_SPEC.md`"),
+    ("honoring every verified measurement in `SETTLED_FACTS.md` and every strict metric from the task in `TEST_SPEC.md`",
+     "honoring every strict metric from the task in `TEST_SPEC.md`"),
 ):
     assert _old in V16_SYSTEM_PROMPT_NO_SPIKES
     V16_SYSTEM_PROMPT_NO_SPIKES = V16_SYSTEM_PROMPT_NO_SPIKES.replace(_old, _new)
@@ -245,7 +248,7 @@ async def _save_ckpt(
             "--exclude='__pycache__' --exclude='.venv' --exclude='venv' "
             "-czf /tmp/_evck.tar.gz $items 2>/dev/null; base64 /tmp/_evck.tar.gz | tr -d '\\n'; rm -f /tmp/_evck.tar.gz"
         )
-        ex = await environment.exec(cmd, timeout_sec=120)
+        ex = await environment.exec(_places.of(environment).text(cmd), timeout_sec=120)
         out = (ex.stdout or "").strip()
         if out:
             (logs_dir / f"workspace_ckpt_t{turn:03d}_{label}.tar.gz").write_bytes(base64.b64decode(out))
@@ -264,9 +267,9 @@ _FILE_LIST = (
 async def _mark_start(environment: Any) -> None:
     """Leave a list of the project's files and a time stamp in the container, so a hand-over that changed nothing can be seen."""
     try:
-        await environment.exec(
+        await environment.exec(_places.of(environment).text(
             f"rm -f /tmp/.shockwave_start; {{ {_FILE_LIST} -printf '%p %s\\n'; }} > /tmp/.shockwave_files && sort -o /tmp/.shockwave_files "
-            "/tmp/.shockwave_files && touch /tmp/.shockwave_start && sleep 0.02", timeout_sec=60)
+            "/tmp/.shockwave_files && touch /tmp/.shockwave_start && sleep 0.02"), timeout_sec=60)
     except Exception:
         pass            # no stamp: _nothing_changed() then answers False
 
@@ -280,7 +283,7 @@ async def _nothing_changed(environment: Any) -> bool:
         f"{{ {_FILE_LIST} -newer /tmp/.shockwave_start -print; }} > /tmp/.shockwave_newer && [ ! -s /tmp/.shockwave_newer ] && echo NOTHING_CHANGED"
     )
     try:
-        ex = await environment.exec(cmd, timeout_sec=60)
+        ex = await environment.exec(_places.of(environment).text(cmd), timeout_sec=60)
     except Exception:
         return False
     return ex.return_code == 0 and (ex.stdout or "").split() == ["NOTHING_CHANGED"]
@@ -325,7 +328,7 @@ def _minutes_since(t0: float) -> float:
 
 
 # When the caller has a test of its own (hand_over_test). Until 0.22.0 the coder was told "nobody checks the work after you" there as well, and spent 43% of all tokens between a
-# finished draft and the first real test, nearly half of them for nothing (Polyglot, 2026-12-25; the goal: as few tokens as a correct answer needs).
+# finished draft and the first real test, nearly half of them for nothing (Polyglot, 2026-12-25; Ted 12-26: "minimum tokens used for a correct answer").
 CALLER_TESTS = (
     "The caller runs the real tests when you hand over. If one fails, you get its output and go on. So leave the testing to them: beyond tests that the task itself asks for, write no tests, checkers or second implementations. "
     "See that the solution builds and gives what the task's own examples say. Then read the task once more, sentence by sentence, against your code, correct what differs, and hand over with a short sentence."
@@ -364,14 +367,14 @@ TESTS_ARE_WAITING = (
 # 2 of 24 wrong ones; a reply over this length none of the 38, 2 of the 256 and 1 of the 24. A row of failed commands was tried as a second sign and is none: in a live comparison it sent four
 # puzzles out, all solved, over slips in the coder's own quick tests, and no length of the row told right from wrong.
 TROUBLE_LONG_REPLY = 8000     # tokens of one reply, thinking included. A reply that was cut off is one too, and so is a job that has filled the memory once or has run for justify_within_minutes:
-#                               step 8 had moved these before they got there
+#                               step 8 had moved these before they got there (Cal #22163)
 HARD_AFTER = 2                # so many failed tests of the caller, and the work is no small job any more: the coder rules bind
 TOOLS_WITHOUT_NOTEBOOK = [t for t in V16_TOOLS if t["function"]["name"] != "notebook"]        # on offer, it was used unasked, and each note led to another long thought
 
 
 FAST_CLOSING = "Run a thorough local test script covering normal + boundary cases, then STOP calling tools and summarize your solution. Nobody checks the work after you."
 PLAN_CLOSING = ("Once your implementation passes your checks against `TEST_SPEC.md`, stop calling tools and summarize your changes. "
-                "Nobody checks the work after you, so run every acceptance check in `TEST_SPEC.md` yourself first.")
+                "Run every acceptance check in `TEST_SPEC.md` yourself first.")
 
 
 def for_a_caller_with_tests(prompt: str) -> str:
@@ -399,9 +402,9 @@ def without_the_callers_tests(text: str) -> str:
 
 def todays_system_prompt(old: str) -> str:
     """For a job that goes on: the prompt of the same kind as it is now. One saved by an earlier release names tools that are gone. A text of another origin stays."""
-    if old.startswith(V16_FAST_SYSTEM_PROMPT.split("\n")[0]):
+    if old.startswith("You are the Lead Engineer executing a FAST-TRACK implementation"):
         return V16_FAST_SYSTEM_PROMPT
-    if old.startswith(V16_SYSTEM_PROMPT.split("\n")[0]):
+    if old.startswith("You are the Lead Engineer executing STAGE 1"):
         return V16_SYSTEM_PROMPT if "SETTLED_FACTS" in old else V16_SYSTEM_PROMPT_NO_SPIKES
     return old
 
@@ -441,6 +444,7 @@ async def run_v16_pipeline(
 
     go_on: an earlier job goes on with the caller's next message: {"messages": its conversation, "message": the new words, "tier": as its result said, "notebook": its items}. No triage and
     no plan; `instruction` is the job and everything said since. may_ask: somebody can answer, so the coder gets the tool `ask_caller`; the result then has "questions"."""
+    here = _places.of(environment).text                     # our own words and commands, with the names the project has here
     run_t0 = time.monotonic()
     logs_dir.mkdir(parents=True, exist_ok=True)
     trace_path = logs_dir / "shockwave_trace.json"
@@ -535,7 +539,7 @@ async def run_v16_pipeline(
     questions: list[dict[str, Any]] = []
     if go_on and str(go_on.get("tier") or "").upper() in _tt.VALID_TIERS:
         active_tier = initial_tier = str(go_on["tier"]).upper()
-        lane = _tt.tier_plan_for(active_tier, model_profile=active_profile)          # a small job that goes on is still a small job
+        lane = _tt.tier_plan_for(active_tier, model_profile=active_profile)          # a small job that goes on is still a small job (Pons #22141, point 6)
         periodic_watchers, leave_on_trouble = lane.periodic_watchers, lane.leave_on_trouble
 
     if not resuming and (triage_override is not None or auto_scale or force_tier.strip()):
@@ -654,12 +658,12 @@ async def run_v16_pipeline(
     # --- STAGE 0: Blind Spec + Blind Test Spec + Cold Critic Alignment ---
     plan_only = hand_over_test is not None and phase0_compact       # the caller's tests exist: no second plan that guesses at them, and no probes for it. DEEP keeps both plans.
     if resume_tar:
-        await environment.upload_file(resume_tar, "/tmp/_restore.tar.gz")
+        await environment.upload_file(resume_tar, here("/tmp/_restore.tar.gz"))
         excl_flags = " ".join(
             f"--exclude={p}" for p in (["tmp/supervisord.pid", "tmp/supervisord.log"] + resume_excludes)
         )
         rex = await environment.exec(
-            f"tar {excl_flags} -xzf /tmp/_restore.tar.gz -C / && rm -f /tmp/_restore.tar.gz",
+            here(f"tar {excl_flags} -xzf /tmp/_restore.tar.gz -C / && rm -f /tmp/_restore.tar.gz"),
             timeout_sec=120,
         )
         if rex.return_code != 0:
@@ -690,9 +694,9 @@ async def run_v16_pipeline(
         total_in += phase0_res.total_in
         total_out += phase0_res.total_out
         total_cache += phase0_res.total_cache
-        await _write_container_text(environment, "/tmp/PROJECT_SPEC.md", phase0_res.project_spec)
+        await _write_container_text(environment, here("/tmp/PROJECT_SPEC.md"), phase0_res.project_spec)
         if not plan_only:
-            await _write_container_text(environment, "/tmp/TEST_SPEC.md", phase0_res.test_spec)
+            await _write_container_text(environment, here("/tmp/TEST_SPEC.md"), phase0_res.test_spec)
         _flush_trace()
 
         # --- STAGE 0.5: Timeboxed Riskiest-Premise Spikes ---
@@ -764,7 +768,7 @@ async def run_v16_pipeline(
             messages[0] = {"role": "system", "content": V16_SYSTEM_PROMPT_NO_SPIKES}
         # Bug 4 fix: reload settled_facts.md from the container on resume
         try:
-            ex_sf = await environment.exec("cat /tmp/settled_facts.md 2>/dev/null || true", timeout_sec=15)
+            ex_sf = await environment.exec(here("cat /tmp/settled_facts.md 2>/dev/null || true"), timeout_sec=15)
             if (ex_sf.stdout or "").strip():
                 pinned_ledger_entries.append(ex_sf.stdout.strip())
                 if messages and messages[0].get("role") == "system":
@@ -803,7 +807,7 @@ async def run_v16_pipeline(
         ]
     else:
         contract_block = (
-            "\n\n" + _p0.format_agreed_contract(phase0_res, spikes=spike_res)
+            "\n\n" + _p0.format_agreed_contract(phase0_res, spikes=spike_res, facts_at=here("/tmp/settled_facts.md"))
             if phase0_res is not None
             else ""
         )
@@ -811,7 +815,7 @@ async def run_v16_pipeline(
         stage1_directive = (
             "\n\n---\n"
             "STAGE 1 EXECUTION BEGINS NOW. Your agreed `PROJECT_SPEC.md`" + (", independent `TEST_SPEC.md`, "
-            "and verified `SETTLED_FACTS.md`" if settled else " and independent `TEST_SPEC.md`") + " are pinned above and saved under `/tmp/`. "
+            "and verified `SETTLED_FACTS.md`" if settled else " and independent `TEST_SPEC.md`") + " are pinned above and saved under `" + here("/tmp") + "/`. "
             "Implement the solution cleanly, verify against the exact strict metrics in `TEST_SPEC.md`, "
             "and stop calling tools when the work is done."
         )
@@ -829,15 +833,25 @@ async def run_v16_pipeline(
             if m.get("role") in ("system", "user") and isinstance(m.get("content"), str):
                 m["content"] = without_the_callers_tests(m["content"])
     rules = CODER_RULES
+    plan_block = _plan_in(messages)
+    has_plan = bool(plan_block)
     if may_ask:
-        rules = CODER_RULES.replace(_ask.WARNINGS, _ask.WARNINGS_ASK)
-        _ask.tell_the_coder(messages)
+        rules = CODER_RULES.replace(_ask.WARNINGS, _ask.WARNINGS_ASK).replace(PLAN_HOLDS, "")
+        for m in messages:
+            if m.get("role") == "user" and isinstance(m.get("content"), str):
+                m["content"] = m["content"].replace(PLAN_HOLDS, "")
+        _ask.tell_the_coder(messages, has_plan=has_plan, has_test_spec="TEST_SPEC.md" in plan_block)
     caller_failed = 0                       # how often the caller's test has failed
     changed_at, reminded = 0, hand_over_test is None         # the turn the files first changed; whether the reminder of the waiting tests was given
 
+    tools_here = _places.of(environment).tools(V16_TOOLS)
+    ask_tool = _ask.ask_tool(has_plan)
+
     def _tools() -> list[dict[str, Any]]:
-        tools = V16_TOOLS if hand_over_test is None or notebook_on else TOOLS_WITHOUT_NOTEBOOK
-        return [*tools, _ask.ASK_CALLER_TOOL] if may_ask else tools
+        tools = tools_here if hand_over_test is None or notebook_on else [t for t in tools_here if t["function"]["name"] != "notebook"]
+        return [*tools, ask_tool] if may_ask else tools
+    if messages and messages[0].get("role") == "system":
+        messages[0] = {**messages[0], "content": here(str(messages[0]["content"]))}         # last: what is above compares and changes the prompts by their own words
     looked_at = hand_over_test is None      # critic and mentor: from the start, or after the caller's test has failed once
     await _mark_start(environment)
     relay_epoch = 0
@@ -898,14 +912,14 @@ async def run_v16_pipeline(
         if "critic" not in looks:
             last_review_step = cur_turn
             looks["critic"] = dict(at=cur_turn if seen is None else seen, task=asyncio.create_task(_critic_look(
-                cur_turn if seen is None else seen, f"escalate:{prev_tier}->{target_tier}:{trigger}", list(messages), _tt.tier_plan_for(active_tier, model_profile=active_profile).effort or "high")))
+                cur_turn if seen is None else seen, f"escalate:{prev_tier}->{target_tier}:{trigger}", list(messages), _tt.tier_plan_for(active_tier, model_profile=active_profile).watcher_effort or "low")))
 
     async def _leave_the_fast_lane(cur_turn: int, sign: str, seen: int | None = None) -> None:
         """At a sign of trouble. With a caller's test not before it has failed once: until then the test is the judge."""
         if sign and active_tier == "TIER_1_FAST" and looked_at and leave_on_trouble:
             await _escalate_tier("TIER_2_STANDARD", sign, cur_turn, seen=seen)
 
-    # The critic and the mentor look while the coder goes on working (2026-12-25: "They should run asynchronously"). Each gets a copy of the conversation as it is
+    # The critic and the mentor look while the coder goes on working (Ted 2026-12-25 05:37: "They should run asynchronously"). Each gets a copy of the conversation as it is
     # when the look starts; what it says reaches the coder before its next step. The coder waits in two places only: before it hands over, and when the mentor wants to end the run.
     looks: dict[str, dict[str, Any]] = {}      # "critic" / "mentor" -> at: the turn it saw; task; mentor: late (asked the question of the hour), since (turns it judges)
 
@@ -916,6 +930,8 @@ async def run_v16_pipeline(
             f.write(json.dumps(err_ev) + "\n")
 
     async def _look(role: str, at: int, reason: str, seen: list[dict[str, Any]], effort: str, plan_left_out: bool | None = None, **kw: Any) -> _crev.ReviewerResult:
+        if role == "critic" and may_ask:
+            kw.setdefault("own_job", True)
         r = await asyncio.to_thread(
             _crev.run_cached_reviewer,
             base_url,
@@ -934,6 +950,7 @@ async def run_v16_pipeline(
         ev = {
             "turn": at,
             "role": role,
+            "effort": effort,
             "reason": reason,
             "passed": r.passed,
             "wall_s": r.wall_s,
@@ -949,7 +966,7 @@ async def run_v16_pipeline(
             "thinking_cut": r.thinking_cut,
             "advisory_text": r.advisory_text,
         }
-        if plan_left_out is not None:        # false: there was no plan to cut, or its heading was not known
+        if plan_left_out is not None:        # false: there was no plan to cut, or its heading was not known (Pons #22057)
             ev["plan_left_out"] = plan_left_out
         if role == "mentor":
             ev.update({"verdict": r.verdict, "stuck_before": stuck_in_a_row})
@@ -1025,7 +1042,7 @@ async def run_v16_pipeline(
                 _look_failed(role, at, f"{role}:step={at}", exc)
         return told
 
-    # The critic checks every item of the notebook (2026-12-25), at most CHECKS_AT_ONCE at a time, while the coder goes on.
+    # The critic checks every item of the notebook (Ted 2026-12-25 04:59), at most CHECKS_AT_ONCE at a time, while the coder goes on.
     checks: dict[int, asyncio.Task] = {}
     check_counts = {"ran": 0, "errors": 0}
     sent_back = looks_sent_back = 0
@@ -1125,7 +1142,7 @@ async def run_v16_pipeline(
         ):
             has_deliverable = False
             try:
-                ex_chk = await environment.exec("test -s /app/solution.py && echo YES || { test -s /tmp/.shockwave_files && echo PROJECT; }", timeout_sec=10)
+                ex_chk = await environment.exec(here("test -s /app/solution.py && echo YES || { test -s /tmp/.shockwave_files && echo PROJECT; }"), timeout_sec=10)
                 # A project was there at the start: then a changed file is the deliverable (until 0.21.1 only /app/solution.py counted, and a coder with working files was told it had none).
                 has_deliverable = "YES" in (ex_chk.stdout or "") or ("PROJECT" in (ex_chk.stdout or "") and not await _nothing_changed(environment))
             except Exception:
@@ -1134,14 +1151,14 @@ async def run_v16_pipeline(
                 fresh_start_triggered = True
                 nb_text_fs = await _ask_notes(turn, "think_budget_fresh_start", _lim_plan.phase0_effort or "low")
             if not has_deliverable and nb_text_fs:      # no notes: the memory stays
-                await _write_container_text(environment, "/tmp/shockwave_notebook.md", nb_text_fs)
+                await _write_container_text(environment, here("/tmp/shockwave_notebook.md"), nb_text_fs)
                 messages, rep_fs = _apply_relay_compaction(
                     messages,
                     nb_text_fs,
                     last_prompt_tokens=last_prompt_tokens,
                     epoch=relay_epoch,
                     reason="think_budget_fresh_start",
-                    notebook_path="/tmp/shockwave_notebook.md",
+                    notebook_path=here("/tmp/shockwave_notebook.md"),
                     pinned_ledger=_current_pinned_ledger(),
                     kept_notebook=notebook.render() if notebook.items else "",
                     config=relay_cfg,
@@ -1172,18 +1189,18 @@ async def run_v16_pipeline(
             if turn - last_review_step >= 3 and not wrapped_up_at and "critic" not in looks:
                 last_review_step = turn
                 looks["critic"] = dict(at=turn - 1, task=asyncio.create_task(_critic_look(
-                    turn - 1, f"pre_relay:epoch={relay_epoch + 1}", list(messages), _tt.tier_plan_for(active_tier, model_profile=active_profile).effort or "high")))
+                    turn - 1, f"pre_relay:epoch={relay_epoch + 1}", list(messages), _tt.tier_plan_for(active_tier, model_profile=active_profile).watcher_effort or "low")))
 
             nb_text = await _ask_notes(turn, "token_seam", _tt.tier_plan_for(active_tier, model_profile=active_profile).effort or "high")
             if nb_text:          # no notes: the memory stays, and the next turn asks again
-                await _write_container_text(environment, "/tmp/shockwave_notebook.md", nb_text)
+                await _write_container_text(environment, here("/tmp/shockwave_notebook.md"), nb_text)
                 messages, rep = _apply_relay_compaction(
                     messages,
                     nb_text,
                     last_prompt_tokens=last_prompt_tokens,
                     epoch=relay_epoch,
                     reason="token_seam",
-                    notebook_path="/tmp/shockwave_notebook.md",
+                    notebook_path=here("/tmp/shockwave_notebook.md"),
                     pinned_ledger=_current_pinned_ledger(),
                     kept_notebook=notebook.render() if notebook.items else "",
                     config=relay_cfg,
@@ -1296,15 +1313,9 @@ async def run_v16_pipeline(
         total_out += int(usage.get("completion_tokens") or 0)
         total_cache += int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
 
-        asst_msg: dict[str, Any] = {"role": "assistant", "content": res.get("content") or ""}
-        if res.get("reasoning_content") and not (res.get("finish_reason") == "length" and not res.get("tool_calls")):
-            asst_msg["reasoning_content"] = res["reasoning_content"]
-        if res.get("tool_calls"):
-            asst_msg["tool_calls"] = res["tool_calls"]
-        messages.append(asst_msg)
-
         step_rec: dict[str, Any] = {
             "turn": turn,
+            "effort": active_effort,
             "finish_reason": res.get("finish_reason"),
             "wall_s": res.get("wall_s"),
             "usage": usage,
@@ -1313,28 +1324,37 @@ async def run_v16_pipeline(
             "tool_calls": [],
         }
 
+        # Defensive output-limit recovery: discard truncated completion (incl. partial tool calls) and inject tailored retry
+        if res.get("finish_reason") == "length" and length_recoveries < 2 and not is_last:
+            length_recoveries += 1
+            trace.append(step_rec)
+            _flush_trace()
+            _toks = int(usage.get("completion_tokens") or 0)
+            if res.get("tool_calls"):
+                _tname = (res["tool_calls"][-1].get("function") or {}).get("name") or "bash"
+                _rec = f"Your previous response was discarded because it reached the output token limit after {_toks} tokens. It stopped inside the arguments of a `{_tname}` call, so no tool ran. Split long content or edits into several smaller tool calls."
+            elif not (res.get("content") or "").strip():
+                _rec = f"Your previous response was discarded because it reached the output token limit after {_toks} tokens. Use what you already have. Choose one concrete next step, a tool call or your answer, and do not restart the analysis."
+            else:
+                _rec = f"Your previous response was discarded because it reached the output token limit after {_toks} tokens. Give a shorter answer; put long content in a file with a tool call if needed."
+            messages.append({"role": "user", "content": _rec})
+            await _leave_the_fast_lane(turn, "a very long reply")
+            continue
+
+        asst_msg: dict[str, Any] = {"role": "assistant", "content": res.get("content") or ""}
+        if res.get("reasoning_content"):
+            asst_msg["reasoning_content"] = res["reasoning_content"]
+        if res.get("tool_calls"):
+            asst_msg["tool_calls"] = res["tool_calls"]
+        messages.append(asst_msg)
+
         # --- Worker concluded (no tool calls): hand-over ---
         if not res.get("tool_calls"):
             final_content = (res.get("content") or "").strip()
-            if res.get("finish_reason") == "length" and length_recoveries < 2 and not is_last:
-                length_recoveries += 1
-                trace.append(step_rec)
-                _flush_trace()
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "Your previous response hit the token length ceiling before emitting a tool call. "
-                            "Stop deliberating in the abstract—immediately issue a concrete bash call."
-                        ),
-                    }
-                )
-                await _leave_the_fast_lane(turn, "a very long reply")
-                continue
 
             if not is_last and not wrapped_up_at:
                 # A real test comes before an opinion: with a caller's tests nobody waits for a critic or mentor who is still looking. If the test fails, their words come in the next turns.
-                asks = hand_over_test is None and bool(looks) and await _deliver_looks(turn, _t_plan, active_effort, wait=True)
+                asks = hand_over_test is None and bool(looks) and await _deliver_looks(turn, _t_plan, _t_plan.watcher_effort or "low", wait=True)
                 checks_ask, wait_t0 = False, time.monotonic()
                 if asks and looks_sent_back >= SENT_BACK:       # a mentor that always has one more hint must not keep the work from being tested
                     asks = False
@@ -1370,7 +1390,7 @@ async def run_v16_pipeline(
                 step_rec["no_change_asked"] = True
                 trace.append(step_rec)
                 _flush_trace()
-                messages.append({"role": "user", "content": NO_CHANGE_NOTE})
+                messages.append({"role": "user", "content": here(NO_CHANGE_NOTE)})
                 continue
             elif not is_last and hand_over_test is not None and res.get("finish_reason") == "stop" and (test_says := await hand_over_test()):
                 step_rec["hand_over_test_failed"] = looked_at = True
@@ -1448,7 +1468,7 @@ async def run_v16_pipeline(
                 view_label = img_path
                 try:
                     if (isinstance(crop_box, list) and len(crop_box) == 4) or abs(zoom - 1.0) > 1e-3:
-                        tmp_remote = f"/tmp/sw_view_{int(time.time()*1000)}_{turn}.png"
+                        tmp_remote = here("/tmp") + f"/sw_view_{int(time.time()*1000)}_{turn}.png"
                         py_cmd = (
                             "python3 -c 'from PIL import Image; "
                             f"im=Image.open({img_path!r}); cb={crop_box!r}; "
@@ -1490,7 +1510,7 @@ async def run_v16_pipeline(
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "content": nb_out})
                 step_rec["tool_calls"].append({"name": "notebook", "action": args.get("action"), "result": nb_out[:120]})
                 (logs_dir / "notebook.json").write_text(notebook.dump())
-                await _write_container_text(environment, "/tmp/notebook.md", notebook.render())
+                await _write_container_text(environment, here("/tmp/notebook.md"), notebook.render())
 
             else:
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "content": f"Unknown tool: {fn_name}"})
@@ -1585,10 +1605,11 @@ async def run_v16_pipeline(
                 watcher_errors.append(err_ev)
                 with (logs_dir / "second_brain_events.jsonl").open("a") as f:
                     f.write(json.dumps(err_ev) + "\n")
+            watcher_eff = _t_plan.watcher_effort or "low"
             if fire and "critic" not in looks:
                 last_review_step = turn
                 await _save_ckpt(environment, logs_dir, "critic", turn, model, instruction, messages, notebook=notebook.items)
-                looks["critic"] = dict(at=turn, task=asyncio.create_task(_critic_look(turn, sb_reason, list(messages), active_effort)))
+                looks["critic"] = dict(at=turn, task=asyncio.create_task(_critic_look(turn, sb_reason, list(messages), watcher_eff)))
             elif "mentor" not in looks and turn >= 3 and (      # also while a critic is still looking
                 turn - last_mentor_step >= 5
                 or (turn - last_mentor_step >= 3 and cumulative_worker_think_tokens - think_at_last_mentor >= _t_plan.mentor_after_thinking)
@@ -1598,7 +1619,7 @@ async def run_v16_pipeline(
                 last_mentor_step = turn
                 think_at_last_mentor = cumulative_worker_think_tokens
                 await _save_ckpt(environment, logs_dir, "mentor", turn, model, instruction, messages, notebook=notebook.items)
-                looks["mentor"] = dict(at=turn, late=late, since=since_turns, task=asyncio.create_task(_mentor_look(turn, list(messages), since_turns, late, _t_plan, active_effort)))
+                looks["mentor"] = dict(at=turn, late=late, since=since_turns, task=asyncio.create_task(_mentor_look(turn, list(messages), since_turns, late, _t_plan, watcher_eff)))
 
         if notebook.size() != nb_size:
             nb_size, nb_quiet_since, nb_reminded = notebook.size(), turn, False

@@ -379,6 +379,7 @@ def build_mcp_server():
         """Start a Shockwave coding job in the background. This call returns at once, with a `job_id` and a `notify` command; it does not wait for the work.
 
         The job runs in its own process in a container on a copy of `repo_dir`, and goes on even if you stop calling.
+        Set `SHOCKWAVE_NO_CONTAINER=1` in the environment to run directly on the host without Docker (off by default; named in the report).
         Run the returned `notify` command in the background, or ask again later with shockwave_result.
         The project's own files are only changed if the work finished, the test passed, and nothing in the project
         changed in the meantime.

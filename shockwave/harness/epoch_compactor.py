@@ -3,7 +3,7 @@
 
 Pure Python stdlib, deterministic, zero external dependencies, never mutates caller messages.
 
-Compaction threshold rationale:
+Sweet-spot ruling (Ted 2026-12-18 14:54 EST):
   - ~500K tokens is the sweet spot for Qwen4-35B-A3B-MXFP8 (--kv fp16, ~22 KB/tok,
     49 GiB free RAM on Spark); significant swapping starts much beyond 500K.
   - Default trigger_tokens = 450_000 (zero compactions on normal tasks; rare 1-2

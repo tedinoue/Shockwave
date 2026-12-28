@@ -43,7 +43,7 @@ import tbench_shockwave_agent_v16 as _v16
 
 DEFAULT_URL = "http://127.0.0.1:8001"
 DEFAULT_MODEL = "qwen4-35b-a3b-auto"
-DEFAULT_ITEMS = "items_432_prompts.jsonl"
+DEFAULT_ITEMS = "/home/tedinoue/work/bench_432_v073_mxfp8/items_432_prompts.jsonl"
 DEFAULT_DOCKER_IMAGE = "cell-image-grade:np"
 
 
