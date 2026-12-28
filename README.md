@@ -4,7 +4,7 @@
 
 With Shockwave 0.21.1, **Qwen4-35B-A3B on a single NVIDIA DGX Spark answers 397 of 432 exam questions correctly (91.9%)**. The exam covers contest programming, Python functions, competition maths and graduate science. No cloud model is involved, and there is no cost per token.
 
-**The current version is 0.23.0** (December 27, 2026). We have not rerun the whole exam with it. The version before it, 0.22.0, was compared with 0.21.1 on ten coding jobs from our own work. It needed 18% fewer tokens and made fewer mistakes: [the comparison](#ten-real-jobs-0220-against-0211). On December 27–28 we also compared **Muse-Glimmer-1.5-30B** against Qwen4-35B-A3B on eight real coding jobs (256/258 vs 252/258 in less than half the tokens and time) and across three quantizations on a seven-item benchmark slice: [Muse against Qwen4](#eight-real-jobs-muse-glimmer-15-30b-against-qwen4-35b-a3b).
+**The current public release is 0.23.0** (December 27, 2026). The version before it, 0.22.0, was compared with 0.21.1 on ten coding jobs from our own work (18% fewer tokens, fewer mistakes): [the comparison](#ten-real-jobs-0220-against-0211). On December 27–28 we ran **Muse-Glimmer-1.5-30B (NVFP4)** on Shockwave 0.24.3 across eight real coding jobs (256/258 vs Qwen4's 252/258 in less than half the tokens and time) and across the **full 432-question exam** (**392/432** in 2.00M tokens vs Qwen4's 4.59M — **2.29× fewer tokens** overall, **5.6× fewer** on contest programming): [Muse against Qwen4](#eight-real-jobs-muse-glimmer-15-30b-against-qwen4-35b-a3b).
 
 ## Results
 
@@ -13,6 +13,7 @@ With Shockwave 0.21.1, **Qwen4-35B-A3B on a single NVIDIA DGX Spark answers 397 
 | System | Contest programming (40) | HumanEval+ (164) | AIME 2025 (30) | GPQA Diamond (198) | All (432) |
 |---|---:|---:|---:|---:|---:|
 | **Shockwave 0.21.1, Qwen4-35B-A3B** (December 25) | **39** | **152** | **29** | **177** | **397 (91.9%)** |
+| **Shockwave 0.24.3, Muse-Glimmer-1.5-30B NVFP4** (December 28) | **37** | **150** | **28** | **177** | **392 (90.7%)** |
 | Shockwave v16.2, Qwen4-35B-A3B (December 21) | 36 | 151 | 28 | 175 | 390 (90.3%) |
 | Router only, Qwen4-35B-A3B (December 13) | 29 | 152 | 28 | 177 | 386 (89.4%) |
 | Shockwave v16.2 and v16.3.1, Mistral-5 Nano | 36 | 155 | 30 | 178 | 399 (92.4%) |
@@ -113,7 +114,23 @@ A matched seven-item coding slice from the 432-question exam (five hard contest 
 - **No accuracy loss down to 3.50bpw:** all three quantizations matched item-for-item on all seven tasks (passing `abc390_f`, `3795`, and `arc193_d`, with identical failure reasons on the other four, two of which are the known grader faults `abc396_e` and `HumanEval/32` noted in [Footnote 1](#footnote-1)).
 - **`arc193_d` in 12–20 minutes:** all three Muse quantizations solved `arc193_d` in 20K–34K tokens, whereas Qwen4-35B-A3B needed 105 minutes on Shockwave 0.21.1 and failed at the 40-step limit on v16.2.
 
-This is a targeted seven-item slice rather than a full exam rerun. We have not yet run the full 432-question exam or the 225-exercise Polyglot suite on Muse-Glimmer-1.5-30B.
+### Full 432-question exam: Muse-Glimmer-1.5-30B (NVFP4) against Qwen4-35B-A3B
+
+On December 28, 2026 we ran the full 432-question exam on **Muse-Glimmer-1.5-30B (NVFP4)** with Shockwave 0.24.3 (`fast = low`, `medium = medium`, `watchers = low`, `direct = high`; two concurrent jobs on one DGX Spark alongside other work; zero runner or watcher errors):
+
+| Suite | Muse NVFP4 (0.24.3) | Qwen4 (0.21.1) | Muse tokens | Qwen4 tokens | Ratio |
+|---|---:|---:|---:|---:|---:|
+| Contest programming (40) | 37 raw (38 true) | 39 raw (39 true) | **435,306** | 2,420,850 | **0.18× (5.6× fewer)** |
+| HumanEval+ (164) | 150 | 152 | **229,854** | 246,262 | **0.93×** |
+| AIME 2025 (30) | 28 (`high`) | 29 (`xhigh`) | **218,612** | 348,279 | **0.63×** |
+| GPQA Diamond (198) | 177 | 177 | **1,115,845** | 1,573,339 | **0.71×** |
+| **All (432)** | **392 (90.7%)** | **397 (91.9%)** | **1,999,617** | **4,588,730** | **0.44× (2.29× fewer)** |
+
+- **7.6 hours wall clock** (`c=2`) against Qwen4's **13.8 hours** (`c=1`), using **2.29× fewer tokens** overall and **5.6× fewer tokens** on contest programming (1.9 hours vs 7.8 hours).
+- **Contest verification:** Muse's `abc396_e` solution is a valid minimum-sum assignment tripped only by the [Footnote 1](#footnote-1) grader tie-breaking bug, and its `arc194_e` solution answered `"No"` correctly on the Footnote 1 counterexample where Qwen4 answered `"Yes"`.
+- **Follow-up `xhigh` check (7 items):** rerunning the two AIME misses (`aime25_12`, `aime25_14`), three hard solved AIME problems, and both genuine contest misses (`abc393_e`, `abc388_e`) at `effort = xhigh` passed **7 of 7** — rescuing every miss while using **17% fewer tokens** across the five AIME items (`75.1K` vs `90.3K` at `high`). On GPQA Diamond, thinking past 32K tokens passed only 1 of 4 (`235K` tokens), pointing to a 32K MCQ cap and `xhigh` for open-ended math and deep escalated coding.
+
+We have not yet run the 225-exercise Polyglot suite on Muse-Glimmer-1.5-30B.
 
 ### Everyday coding: Exercism Polyglot
 
