@@ -48,7 +48,7 @@ The contest scores are not like for like: Shockwave may run its own tests, and t
 
 ### How long it takes
 
-One question at a time on one DGX Spark:
+Shockwave 0.21.1 with Qwen4-35B-A3B, one question at a time on one DGX Spark (Muse-Glimmer-1.5 NVFP4 took 7.6 h total at `c=2`; [details below](#full-432-question-exam-muse-glimmer-15-30b-nvfp4-against-qwen4-35b-a3b)):
 
 | Part | Median | Longest | Whole part |
 |---|---:|---:|---:|
@@ -146,7 +146,7 @@ On December 28, 2026 we ran all 225 exercises on **Shockwave 0.24.4 with Muse-Gl
 | System | Solved | Tokens out |
 |---|---:|---:|
 | **Shockwave 0.24.4 (full harness), Muse-Glimmer-1.5-30B NVFP4** *(Dec 28)* | **222 of 225 (98.7%)** | **916K** |
-| Shockwave loop, Mistral-5 Nano *(Dec 22)* | 216 of 225 (96.0%) | — |
+| Shockwave loop, Mistral-5 Nano *(Dec 22)* | 216 of 225 (96.0%) | 1.27M |
 | Shockwave loop, Qwen4-35B-A3B *(Dec 14, corrected)* | 208 of 225 (92.4%) | 3.05M |
 | Plain loop with the same tools and four test rounds, Qwen4-35B-A3B | 198 of 225 (88.0%) | — |
 | Aider, two passes, Qwen4-35B-A3B | 153 of 225 (68.0%) | — |

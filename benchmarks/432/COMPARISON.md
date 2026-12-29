@@ -96,7 +96,9 @@ Shockwave has not shown a gain with every model. Mistral-5 Nano passes 92.0% of 
 <a id="polyglot"></a>
 ## Everyday coding: Exercism Polyglot
 
-This test is not part of the 432 questions: 225 exercises in C++, Go, Java, JavaScript, Python and Rust. Our results are from December 13 to 22 and older versions of Shockwave. We have not repeated them with 0.21.1.
+![Shockwave 0.24.4 + Muse-Glimmer-1.5-30B NVFP4 next to other local and cloud models on Exercism Polyglot](../../docs/polyglot_comparison.png)
+
+This test is not part of the 432 questions: 225 exercises in C++, Go, Java, JavaScript, Python and Rust. On December 28, 2026 we ran the full 225-exercise suite on **Shockwave 0.24.4 with Muse-Glimmer-1.5-30B (NVFP4)** using the full harness and an isolated throwaway container for hidden tests. Earlier Shockwave rows (December 13–22) used only the simple edit-and-test loop.
 
 **The score depends on how often a model may try.** So there are two tables.
 
@@ -105,6 +107,8 @@ This test is not part of the 432 questions: 225 exercises in C++, Go, Java, Java
 | Model | Where | Percent | Right | Source |
 |---|---|---:|---:|---|
 | GPT-5, high effort | cloud | 88.0 | | [Aider](https://aider.chat/docs/leaderboards/), August 2025 |
+| **Shockwave 0.24.4, Muse-Glimmer-1.5-30B NVFP4 (after 2 runs)\*** | **local** | **82.2** | 185 of 225 | our run, December 28 (full multi-step harness) |
+| Shockwave loop, Mistral-5 Nano (after 2 runs)\* | local | 75.1 | 169 of 225 | our run, December 22 (simple work loop) |
 | DeepSeek-V3.2-Exp, with thinking | open, cloud service | 74.2 | | [Aider](https://aider.chat/docs/leaderboards/), October 2025 |
 | Qwen AgentWorld 35B A3B, 4-bit | local | 70.2 | 158 of 225 | [Sergey Kovalov](https://sergeykovalov.com/local-models-aider-polyglot-benchmark/), July 2026 |
 | Ornith 1.0 35B, 4-bit | local | 69.3 | 156 of 225 | Sergey Kovalov, July 2026 |
@@ -113,19 +117,20 @@ This test is not part of the 432 questions: 225 exercises in C++, Go, Java, Java
 | Qwen3.6-35B-A3B, 8-bit | local | 62.2 | 140 of 225 | [LLMKube](https://llmkube.com/blog/m5-max-aider-polyglot-and-finops) |
 | Qwen3.6-35B-A3B, 4-bit | local | 52.0 | 117 of 225 | Sergey Kovalov, July 2026 |
 
-The official board has no entry after October 3, 2025. We found no result we trust for the cloud models of 2026.
+\*Shockwave's 2-run rows come from the multi-step harness with tools, not plain Aider. The official board has no entry after October 3, 2025. We found no result we trust for the cloud models of 2026.
 
 **Work loops: the model works in steps and gets test results back.**
 
 | System | Percent | Right | Tries | Source |
 |---|---:|---:|---|---|
-| **Shockwave loop, Mistral-5 Nano** | **96.0** | 216 of 225 | up to 4 test runs | our run, December 22 |
+| **Shockwave 0.24.4 (full harness), Muse-Glimmer-1.5-30B NVFP4** | **98.7** | 222 of 225 | up to 4 test runs | our run, December 28 (916K tok, 2h 59m) |
+| **Shockwave loop, Mistral-5 Nano** | **96.0** | 216 of 225 | up to 4 test runs | our run, December 22 (1.27M tok, 2h 23m) |
 | Refact.ai with Claude 3.7 Sonnet and thinking (cloud) | 93.3 | | 30 steps | [Refact.ai](https://refact.ai/blog/2025/refact-ai-agent-achieves-93-3-on-aider-polyglot-benchmark/), April 2025 |
-| **Shockwave loop, Qwen4-35B-A3B** | **92.4** | 208 of 225 | up to 4 test runs | our run, December 14 |
+| **Shockwave loop, Qwen4-35B-A3B** | **92.4** | 208 of 225 | up to 4 test runs | our run, December 14 (3.05M tok) |
 | Plain loop with the same tools, Qwen4-35B-A3B | 88.0 | 198 of 225 | up to 4 test runs | our run, December 14 |
 | little-coder with Qwen3.6-35B-A3B, 4-bit | 78.7 | 177 of 225 | 2 tries of many steps | [little-coder](https://github.com/itayinbarr/little-coder/blob/main/docs/benchmark-qwen3.6-35b-a3b.md), April 2026 |
 
-After two test runs, our loop stood at 75.1% with Mistral-5 Nano and 57.3% with Qwen4-35B-A3B. The third and fourth run brought the rest.
+After two test runs, Shockwave stood at **82.2%** (185/225) with Muse-Glimmer-1.5-30B, 75.1% with Mistral-5 Nano, and 57.3% with Qwen4-35B-A3B. The third and fourth run brought the rest.
 
 **Corrected on December 25, 2026.** We first published 210 for our loop with Qwen4-35B-A3B and 202 for the plain loop. In some answers the model had written code that read the hidden test file and showed it to the model. We now count these as failed:
 
