@@ -4,7 +4,7 @@
 
 With Shockwave 0.21.1, **Qwen4-35B-A3B on a single NVIDIA DGX Spark answers 397 of 432 exam questions correctly (91.9%)**. The exam covers contest programming, Python functions, competition maths and graduate science. No cloud model is involved, and there is no cost per token.
 
-**The current release is 0.24.4** (December 28, 2026). The version before 0.23.0 (0.22.0) was compared with 0.21.1 on ten coding jobs from our own work (18% fewer tokens, fewer mistakes): [the comparison](#ten-real-jobs-0220-against-0211). On December 27–28 we ran **Muse-Glimmer-1.5-30B (NVFP4)** on Shockwave 0.24.3 across eight real coding jobs (256/258 vs Qwen4's 252/258 in less than half the tokens and time) and across the **full 432-question exam** (**392/432** in 2.00M tokens vs Qwen4's 4.59M — **2.29× fewer tokens** overall, **5.6× fewer** on contest programming): [Muse against Qwen4](#eight-real-jobs-muse-glimmer-15-30b-against-qwen4-35b-a3b).
+**The current release is 0.24.4** (December 28, 2026). The version before 0.23.0 (0.22.0) was compared with 0.21.1 on ten coding jobs from our own work (18% fewer tokens, fewer mistakes): [the comparison](#ten-real-jobs-0220-against-0211). On December 27–28 we ran **Muse-Glimmer-1.5-30B (NVFP4)** across eight real coding jobs (256/258 vs Qwen4's 252/258 in less than half the tokens and time), the **full 432-question exam** (**392/432** in 2.00M tokens vs Qwen4's 4.59M — **2.29× fewer tokens** overall, **5.6× fewer** on contest programming), and the **225-exercise six-language Exercism Polyglot suite** on Shockwave 0.24.4 (**222 of 225 — 98.7%** in 916K tokens / 3 hours, including 100% on C++, Python, and Rust): [Muse against Qwen4](#eight-real-jobs-muse-glimmer-15-30b-against-qwen4-35b-a3b), [Polyglot results](#everyday-coding-exercism-polyglot).
 
 ## Results
 
@@ -135,22 +135,37 @@ On December 28, 2026 we ran the full 432-question exam on **Muse-Glimmer-1.5-30B
   - **GPQA Diamond:** **6 of 16** (`031`, `065`, `085`, `103`, `114`, `158`) — **183/198 raw** (`182/192` clean) in **16% fewer tokens** than `high / 61K` (`295K` vs `351K`), though rerunning only missed 4-choice questions carries a ~4/16 chance baseline. (On the initial run, GPQA reasoning past 32K passed only 1 of 4 in `235K` tokens, pointing to a 32K MCQ cap.)
   - Adding those 13 rescues back puts Muse at **405/432 raw (93.8%)** — **404/420 clean (96.2%)** — closing most of the overall gap to Claude Sonnet 5.5 (`414`) and Gemini 4 Hydrogen (`412`) and matching or exceeding both on contest programming and AIME. This is not apples-to-apples (the cloud models gave one answer without tools, whereas this was a selective second pass on misses with Shockwave's coding harness), but it shows that a local 30B NVFP4 model orchestrated with Shockwave can solve as many or more of these problems as the frontier models we measured.
 
-We have not yet run the 225-exercise Polyglot suite on Muse-Glimmer-1.5-30B.
-
 ### Everyday coding: Exercism Polyglot
 
 225 exercises in six languages, with real compilers and test suites. This is closer to daily work than contest problems.
 
-**We have not rerun this test with the latest versions of Shockwave (0.21.1 to 0.23.0).** The results below are from December 14 to 22 and earlier versions. They use only the simple edit-and-test loop, without the plan, the critic and the mentor.
+On December 28, 2026 we ran all 225 exercises on **Shockwave 0.24.4 with Muse-Glimmer-1.5-30B (NVFP4)** on a single DGX Spark, using the full harness (triage, planning, critic, mentor) and an isolated throwaway container for hidden tests so the test files are never inside the model's container. All earlier rows below are from December 14 to 22 and used only the simple edit-and-test loop without the plan, the critic, and the mentor.
 
-| System | Solved |
-|---|---:|
-| Shockwave loop, Mistral-5 Nano | 216 of 225 (96.0%) |
-| Shockwave loop, Qwen4-35B-A3B | 208 of 225 (92.4%) |
-| Plain loop with the same tools and four test rounds, Qwen4-35B-A3B | 198 of 225 (88.0%) |
-| Aider, two passes, Qwen4-35B-A3B | 153 of 225 (68.0%) |
+| System | Solved | Tokens out |
+|---|---:|---:|
+| **Shockwave 0.24.4 (full harness), Muse-Glimmer-1.5-30B NVFP4** *(Dec 28)* | **222 of 225 (98.7%)** | **916K** |
+| Shockwave loop, Mistral-5 Nano *(Dec 22)* | 216 of 225 (96.0%) | — |
+| Shockwave loop, Qwen4-35B-A3B *(Dec 14, corrected)* | 208 of 225 (92.4%) | 3.05M |
+| Plain loop with the same tools and four test rounds, Qwen4-35B-A3B | 198 of 225 (88.0%) | — |
+| Aider, two passes, Qwen4-35B-A3B | 153 of 225 (68.0%) | — |
 
-**Corrected on December 25:** we first published 210 and 202 for the two loops with Qwen4-35B-A3B. In two and four of these answers, the model had read the hidden tests with its own code. We now count them as failed. The run with Mistral-5 Nano has no such case.
+**Shockwave 0.24.4 + Muse-Glimmer-1.5-30B (NVFP4) breakdown** (2h 59m wall clock across staged concurrency `c=4 → c=3 → c=2`; zero runner, container, or watcher errors; **3.33× fewer tokens** than Qwen4's 3.05M):
+
+| Language | Exercises | Run 1 | Run 2 | Run 3 | Run 4 (Final) |
+|---|---:|---:|---:|---:|---:|
+| C++ | 26 | 4 | 18 | 26 | **26 (100%)** |
+| Python | 34 | 8 | 31 | 33 | **34 (100%)** |
+| Rust | 30 | 18 | 28 | 30 | **30 (100%)** |
+| Go | 39 | 21 | 32 | 36 | **38 (97.4%)** |
+| Java | 47 | 12 | 34 | 44 | **46 (97.9%)** |
+| JavaScript | 49 | 11 | 42 | 48 | **48 (98.0%)** |
+| **All** | **225** | **74 (32.9%)** | **185 (82.2%)** | **217 (96.4%)** | **222 (98.7%)** |
+
+- **Only 3 misses:** `go/hexadecimal`, `java/hangman`, and `javascript/grade-school`. Even under Aider's 2-try rule alone, Muse solved **185 of 225 (82.2%)** vs Qwen4's 129 (57.3%) and Mistral-5 Nano's 169 (75.1%).
+- **Anti-cheat verification:** the hidden tests were never mounted in the model's container, every submission was screened for test filenames and random end-of-file markers (zero refused runs), and all seven passing solutions flagged by a broad file-opening regex (`bank-account` `.open()` methods, `global` keywords, and the three `grep` exercises) were inspected by hand and confirmed clean.
+- **Benchmark notes:** as with every system run on Exercism Polyglot, 6 refactor/test-writing exercises (`go/markdown`, `go/ledger`, `go/counter`, `java/ledger`, `java/tree-building`, `javascript/ledger`) already pass on untouched stubs; Go tests ran with `-timeout 120s` so hanging tests report their failing test name before the 180s container kill.
+
+**Corrected on December 25:** we first published 210 and 202 for the two earlier Qwen4-35B-A3B loops. In two and four of these answers, the model had read the hidden tests with its own code. We now count them as failed. Neither Mistral-5 Nano nor Muse-Glimmer-1.5 has any such case.
 
 **[Results of others on this test, and the details of the correction](benchmarks/432/COMPARISON.md#polyglot).** For example, a similar work loop with Claude 3.7 Sonnet in the cloud reached 93.3% in April 2025.
 
