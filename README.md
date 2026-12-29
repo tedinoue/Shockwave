@@ -137,6 +137,8 @@ On December 28, 2026 we ran the full 432-question exam on **Muse-Glimmer-1.5-30B
 
 ### Everyday coding: Exercism Polyglot
 
+![Percent solved on Exercism Polyglot (225 exercises in six languages): Shockwave 0.24.4 with Muse-Glimmer-1.5-30B NVFP4 at 98.7% (222 of 225) next to earlier Shockwave loops, other local models, and cloud models under both work-loop and two-try rules, with per-language scores (100% on C++, Python, and Rust).](docs/polyglot_comparison.png)
+
 225 exercises in six languages, with real compilers and test suites. This is closer to daily work than contest problems.
 
 On December 28, 2026 we ran all 225 exercises on **Shockwave 0.24.4 with Muse-Glimmer-1.5-30B (NVFP4)** on a single DGX Spark, using the full harness (triage, planning, critic, mentor) and an isolated throwaway container for hidden tests so the test files are never inside the model's container. All earlier rows below are from December 14 to 22 and used only the simple edit-and-test loop without the plan, the critic, and the mentor.
