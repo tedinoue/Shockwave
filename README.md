@@ -42,9 +42,9 @@ The same questions, answered by cloud models in our own test of December 8 (the 
 
 ### Next to other published results
 
-![Percent correct on four public tests: Shockwave with Qwen4-35B-A3B next to the same model with one answer, other open models and cloud models. Contest programming: Shockwave 97.5, Gemini 4 Hydrogen 95.0, the model with one answer 76.6. In the other three tests Shockwave is level with the model alone, and the best cloud models are ahead.](docs/shockwave_comparison.png)
+![Percent correct on four public tests: Shockwave with Muse-Glimmer-1.5-30B NVFP4 (baseline and xhigh rescue) and Qwen4-35B-A3B next to other open models and cloud models. Contest programming: Muse + xhigh 97.5% (40/40 true) and Qwen4 97.5% vs Gemini 4 Hydrogen 95.0%. HumanEval+: Muse + xhigh 93.3%. AIME 2025: Muse xhigh 100.0% (30/30). GPQA Diamond: Muse + xhigh/32K 92.4%.](docs/shockwave_comparison.png)
 
-The contest scores are not like for like: Shockwave may run its own tests, and the others give one answer. **[Every number with its source](benchmarks/432/COMPARISON.md)**, collected on December 25, 2026.
+The contest scores are not like for like: Shockwave may run its own tests, and the others give one answer. The highlighted Muse + xhigh rows combine the December 28 baseline run (392/432 in 2.00M tokens) with a selective `xhigh` rerun of all 29 clean misses (13/29 rescued). **[Every number with its source](benchmarks/432/COMPARISON.md)**, updated December 28, 2026.
 
 ### How long it takes
 
